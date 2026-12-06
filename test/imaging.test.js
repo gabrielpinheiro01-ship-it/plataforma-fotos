@@ -188,3 +188,35 @@ test('API: entrega sem edição é cópia sem perdas do original com IPTC', asyn
   const md = await readMetadataJson(t.cfg.exiftool, t.dbq.get("SELECT path FROM versions WHERE photo_id = ? AND kind = 'entrega'", up.body.id).path);
   assert.equal(md['IPTC:By-line'], 'Fulana de Tal');
 });
+
+test('predefinições prontas: válidas, renderizam, e apagadas não voltam', async () => {
+  const { PRESETS_INICIAIS, openDb } = await import('../src/db.js');
+  const { sanitizeParams } = await import('../src/services.js');
+  const os = await import('node:os'); const path = await import('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'presets-'));
+  try {
+    let db = openDb(dir);
+    const rows = db.prepare('SELECT nome, params FROM presets ORDER BY id').all();
+    assert.equal(rows.length, PRESETS_INICIAIS.length);
+    const foto = await testJpeg({ width: 900, height: 600 });
+    const base = await meanRegion(foto, 0, 0, 900, 600);
+    for (const r of rows) {
+      const p = JSON.parse(r.params);
+      assert.deepEqual(sanitizeParams(p), p, `${r.nome}: valores fora da faixa`);
+      const out = await render({ input: foto, params: p, maxSize: 600 });
+      const m = await sharp(out.buffer).metadata();
+      if (p.recorte) { const [a, b] = p.recorte.proporcao.split(':').map(Number); assert.ok(Math.abs(m.width / m.height - a / b) < 0.02, r.nome); }
+      const mean = await meanRegion(out.buffer, 0, 0, m.width, m.height);
+      assert.notDeepEqual(mean, base, `${r.nome} não mudou a foto`);
+    }
+    const pb = rows.find((r) => r.nome === 'Preto e branco clássico');
+    const outPb = await render({ input: foto, params: JSON.parse(pb.params) });
+    const px = await pixel(outPb.buffer, 405, 300);
+    assert.ok(Math.abs(px[0] - px[1]) <= 3 && Math.abs(px[1] - px[2]) <= 3, 'P&B tem cor');
+    db.prepare('DELETE FROM presets WHERE nome = ?').run('Casamento · Cinema');
+    db.close();
+    db = openDb(dir);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM presets').get().n, PRESETS_INICIAIS.length - 1);
+    db.close();
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

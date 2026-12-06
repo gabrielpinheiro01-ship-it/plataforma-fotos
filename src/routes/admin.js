@@ -75,14 +75,15 @@ export function adminApi(ctx) {
   r.use('/api', a);
 
   // ---------- painel geral ----------
-  a.get('/status', (_req, res) => {
+  a.get('/status', ah(async (_req, res) => {
     res.json({
+      ffmpeg: await V.ffmpegStatus(),
       fila: jobs.pending(),
       erros: dbq.all("SELECT id, type, error, updated_at FROM jobs WHERE status = 'erro' ORDER BY id DESC LIMIT 20"),
       provedores: { ia: adapters.ai.name, ocr: adapters.ocr.name, rostos: adapters.faces.name, pagamento: adapters.payment.name },
       baseUrl: cfg.baseUrl,
     });
-  });
+  }));
   a.post('/status/limpar-erros', (_req, res) => { dbq.run("DELETE FROM jobs WHERE status IN ('erro','feita')"); res.json({ ok: true }); });
 
   a.get('/fotografo', (_req, res) => res.json(S.fotografo()));
@@ -183,7 +184,11 @@ export function adminApi(ctx) {
     const e = S.event(req.params.id); if (!e) return res.status(404).json({ error: 'não encontrado' });
     const n = dbq.get('SELECT COUNT(*) n FROM photos WHERE event_id = ?', e.id).n;
     if (n) return res.status(409).json({ error: 'o evento tem fotos; encerre-o em vez de apagar' });
-    dbq.run('DELETE FROM events WHERE id = ?', e.id); res.json({ ok: true });
+    dbq.run('DELETE FROM events WHERE id = ?', e.id);
+    // o SQLite pode reaproveitar o id: um evento novo não herda o logo nem os patrocinadores deste
+    for (const p of patrocinadores(e.id)) fs.rmSync(p, { force: true });
+    fs.rmSync(S.dir('logos', `${e.id}.png`), { force: true });
+    res.json({ ok: true });
   });
   a.post('/events/:id/logo', up(10).single('file'), ah(async (req, res) => {
     const e = S.event(req.params.id); if (!e || !req.file) return res.status(400).json({ error: 'envie um PNG' });
@@ -192,6 +197,48 @@ export function adminApi(ctx) {
     dbq.run('UPDATE events SET watermark = ? WHERE id = ?', JSON.stringify(wm), e.id);
     S.rederiveEvent(e.id); res.json(evOut(S.event(e.id)));
   }));
+  // Logos dos patrocinadores (PNG, até 8) para a moldura-modelo "Faixa com logos dos patrocinadores"
+  const patrocinadores = (id) => (fs.existsSync(S.dir('logos')) ? fs.readdirSync(S.dir('logos')) : []).filter((n) => n.startsWith(`${id}-pat-`)).sort((x, y) => parseInt(x.split('-pat-')[1], 10) - parseInt(y.split('-pat-')[1], 10)).map((n) => S.dir('logos', n));
+  a.get('/events/:id/patrocinadores', (req, res) => {
+    const e = S.event(req.params.id); if (!e) return res.status(404).end();
+    res.json(patrocinadores(e.id).map((p) => path.basename(p)));
+  });
+  a.get('/events/:id/patrocinadores/:arquivo', (req, res) => {
+    const p = patrocinadores(Number(req.params.id)).find((x) => path.basename(x) === req.params.arquivo);
+    if (!p) return res.status(404).end();
+    res.set('Cache-Control', 'no-store').type('png').sendFile(p);
+  });
+  // Um envio de logos por evento de cada vez: dois envios juntos não calculam o mesmo número de arquivo.
+  const filaPat = new Map();
+  const naFila = (id, fn) => { const p = (filaPat.get(id) || Promise.resolve()).then(fn, fn); filaPat.set(id, p.catch(() => {})); return p; };
+  const recebeLogos = (req, res, next) => up(10, 8).array('files', 8)(req, res, (err) => {
+    if (err?.code === 'LIMIT_FILE_COUNT' || err?.code === 'LIMIT_UNEXPECTED_FILE') return res.status(400).json({ error: 'no máximo 8 logos' });
+    next(err);
+  });
+  a.post('/events/:id/patrocinadores', recebeLogos, ah(async (req, res) => {
+    const e = S.event(req.params.id);
+    try {
+      if (!e || !req.files?.length) return res.status(400).json({ error: 'envie um ou mais PNG' });
+      // converte tudo antes de gravar: um arquivo ruim recusa o lote inteiro
+      let pngs;
+      try { pngs = await Promise.all(req.files.map((f) => sharp(f.path).png().toBuffer())); } catch { return res.status(400).json({ error: 'um dos arquivos não é uma imagem válida' }); }
+      const erro = await naFila(e.id, async () => {
+        const atuais = patrocinadores(e.id);
+        if (atuais.length + pngs.length > 8) return 'no máximo 8 logos';
+        let k = atuais.reduce((mx, p) => Math.max(mx, parseInt(path.basename(p).split('-pat-')[1], 10) || 0), 0);
+        fs.mkdirSync(S.dir('logos'), { recursive: true });
+        for (const b of pngs) await fsp.writeFile(S.dir('logos', `${e.id}-pat-${++k}.png`), b, { flag: 'wx' });
+        return null;
+      });
+      if (erro) return res.status(400).json({ error: erro });
+      res.json(patrocinadores(e.id).map((p) => path.basename(p)));
+    } finally { for (const f of req.files || []) await fsp.rm(f.path, { force: true }); }
+  }));
+  a.delete(['/events/:id/patrocinadores', '/events/:id/patrocinadores/:arquivo'], (req, res) => {
+    const e = S.event(req.params.id); if (!e) return res.status(404).end();
+    for (const p of patrocinadores(e.id)) if (!req.params.arquivo || path.basename(p) === req.params.arquivo) fs.rmSync(p, { force: true });
+    res.json(patrocinadores(e.id).map((p) => path.basename(p)));
+  });
   a.delete('/events/:id/logo', (req, res) => {
     const e = S.event(req.params.id); if (!e) return res.status(404).end();
     const wm = JSON.parse(e.watermark || '{}'); delete wm.logo;
@@ -417,7 +464,8 @@ export function adminApi(ctx) {
     const hex = (v, d) => (/^#[0-9a-f]{6}$/i.test(v || '') ? v : d);
     const opts = { estilo, cor: hex(b.cor, '#111111'), corTexto: hex(b.corTexto, '#ffffff'), titulo: String(b.titulo ?? e.nome).slice(0, 80),
       subtitulo: String(b.subtitulo ?? [S.eventCtx(e).data, e.local].filter(Boolean).join(' · ')).slice(0, 120), patrocinador: String(b.patrocinador || '').slice(0, 60),
-      logoPath: b.comLogo && JSON.parse(e.watermark || '{}').logo ? S.dir('logos', `${e.id}.png`) : null };
+      logoPath: b.comLogo && JSON.parse(e.watermark || '{}').logo ? S.dir('logos', `${e.id}.png`) : null,
+      logos: estilo === 'patrocinadores' ? patrocinadores(e.id) : [] };
     const ids = {};
     for (const [orient, w, h] of [['horizontal', 6000, 3376], ['vertical', 3376, 6000]]) {
       const png = await frameTemplate({ ...opts, width: w, height: h });

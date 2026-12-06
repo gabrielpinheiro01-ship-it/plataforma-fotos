@@ -181,7 +181,36 @@ export function openDb(dataDir) {
   const db = new DatabaseSync(path.join(dataDir, 'plataforma.db'));
   db.exec(SCHEMA);
   migrate(db);
+  seedPresets(db);
   return db;
+}
+
+// Predefinições prontas, criadas uma única vez (o fotógrafo pode apagar ou mudar; não voltam).
+// Valores: exposicao em EV, demais -100..100; nitidez e vinheta 0..100; recorte por proporção.
+export const PRESETS_INICIAIS = [
+  ['Corrida · Sol forte', { contraste: 10, realces: -45, sombras: 30, saturacao: 8, nitidez: 30 }],
+  ['Corrida · Dia nublado', { exposicao: 0.3, temperatura: 10, contraste: 18, saturacao: 12, pretos: -8, nitidez: 25 }],
+  ['Corrida · Amanhecer quente', { exposicao: 0.2, temperatura: 18, contraste: 8, sombras: 20, saturacao: 10, vinheta: 15 }],
+  ['Corrida · Vibrante para redes (4:5)', { contraste: 20, saturacao: 22, pretos: -10, nitidez: 35, recorte: { proporcao: '4:5', modo: 'atencao' } }],
+  ['Corrida · Story (9:16)', { contraste: 12, saturacao: 10, nitidez: 25, recorte: { proporcao: '9:16', modo: 'atencao' } }],
+  ['Casamento · Claro e suave', { exposicao: 0.3, temperatura: 6, contraste: -12, realces: -20, sombras: 25, saturacao: -10, pretos: 10 }],
+  ['Casamento · Dourado', { exposicao: 0.15, temperatura: 22, contraste: 5, saturacao: 5, vinheta: 12 }],
+  ['Casamento · Igreja escura', { exposicao: 0.7, temperatura: -8, realces: -25, sombras: 40, nitidez: 15 }],
+  ['Casamento · Cinema', { temperatura: 8, contraste: 15, saturacao: -15, pretos: 12, vinheta: 20 }],
+  ['Preto e branco clássico', { saturacao: -100, contraste: 25, brancos: 8, pretos: -12 }],
+];
+function seedPresets(db) {
+  if (db.prepare("SELECT 1 FROM settings WHERE key = 'presets_iniciais'").get()) return;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (!db.prepare("SELECT 1 FROM settings WHERE key = 'presets_iniciais'").get()) {
+      const ins = db.prepare('INSERT INTO presets(nome, params) VALUES (?, ?)');
+      const tem = db.prepare('SELECT 1 FROM presets WHERE nome = ?');
+      for (const [nome, params] of PRESETS_INICIAIS) if (!tem.get(nome)) ins.run(nome, JSON.stringify(params));
+      db.prepare("INSERT OR IGNORE INTO settings(key, value) VALUES ('presets_iniciais', '1')").run();
+    }
+    db.exec('COMMIT');
+  } catch (err) { db.exec('ROLLBACK'); throw err; }
 }
 
 // Colunas acrescentadas depois da primeira versão (bancos antigos ganham as colunas sem perder nada).

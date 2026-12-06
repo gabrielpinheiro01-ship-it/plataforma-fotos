@@ -107,7 +107,9 @@ export function createServices({ cfg, dbq, jobs, adapters }) {
   }
 
   // ---------- Recebimento ----------
-  /** Recebe um JPEG já gravado em tmpPath. Idempotente por (evento, name) e também por conteúdo (sha256) no evento. */
+  /** Recebe um JPEG já gravado em tmpPath. Idempotente por conteúdo (sha256) no evento. O mesmo nome com outro
+   * conteúdo é outra foto (dois fotógrafos com o evento "corrida" na câmera geram 2026-12-05_corrida_0001.jpg cada):
+   * entra com o nome desambiguado pelo início do sha256. */
   S.ingestPhoto = async ({ eventId, tmpPath, name, cameraFile, takenAt, highlight, source = 'api' }) => {
     const ev = S.event(eventId);
     if (!ev) { await fsp.rm(tmpPath, { force: true }); return { code: 404, body: { error: 'evento não encontrado' } }; }
@@ -117,8 +119,10 @@ export function createServices({ cfg, dbq, jobs, adapters }) {
     const size = (await fsp.stat(tmpPath)).size;
 
     // Daqui até o INSERT não há await: a checagem e a gravação são atômicas no processo.
-    const byName = dbq.get('SELECT * FROM photos WHERE event_id = ? AND name = ?', ev.id, name);
-    const bySha = byName || dbq.get('SELECT * FROM photos WHERE event_id = ? AND sha256 = ?', ev.id, sha);
+    const bySha = dbq.get('SELECT * FROM photos WHERE event_id = ? AND sha256 = ?', ev.id, sha);
+    if (!bySha && dbq.get('SELECT 1 FROM photos WHERE event_id = ? AND name = ?', ev.id, name)) {
+      name = name.replace(/(\.[^.]+)$/, `_${sha.slice(0, 8)}$1`);
+    }
     if (bySha) {
       await fsp.rm(tmpPath, { force: true });
       if (highlight && !bySha.highlight) dbq.run('UPDATE photos SET highlight = 1 WHERE id = ?', bySha.id);
@@ -133,7 +137,7 @@ export function createServices({ cfg, dbq, jobs, adapters }) {
     try {
       await fsp.rename(tmpPath, dest).catch(async (e) => { if (e.code !== 'EXDEV') throw e; await fsp.copyFile(tmpPath, dest); await fsp.rm(tmpPath); });
       await fsp.chmod(dest, 0o444); // o original fica somente leitura
-      const info = await readPhotoInfo(dest).catch(() => ({}));
+      const info = await readPhotoInfo(dest, { fuso: cfg.fuso }).catch(() => ({}));
       dbq.run("UPDATE photos SET width = ?, height = ?, orientacao = ?, taken_at = COALESCE(taken_at, ?), status = 'recebida' WHERE id = ?",
         info.width || null, info.height || null, info.width ? (info.height > info.width ? 'vertical' : 'horizontal') : null, info.takenAt || null, id);
     } catch (e) {

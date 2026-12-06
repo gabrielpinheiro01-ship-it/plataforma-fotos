@@ -13,7 +13,7 @@ export class FilaEnvio {
     const nomes = novos.map((f) => f.name);
     let existentes = new Set();
     try {
-      const r = await fetch(`${this.base}/api/events/${this.eventId}/photos/exists`, { method: 'POST', credentials: 'include', headers: this.headers({ 'Content-Type': 'application/json' }), body: JSON.stringify({ names: nomes }) });
+      const r = await fetch(`${this.base}/api/events/${this.eventId}/photos/exists`, { method: 'POST', credentials: 'include', headers: this.headers({ 'Content-Type': 'application/json' }), body: JSON.stringify({ names: nomes, sizes: novos.map((f) => f.size) }) });
       if (r.ok) existentes = new Set((await r.json()).existentes);
     } catch { /* sem rede: tenta tudo */ }
     for (const f of novos) this.itens.push({ nome: f.name, file: f, campos: campos(f), estado: existentes.has(f.name) ? 'ja-estava' : 'fila', tentativas: 0, progresso: 0, erro: '' });

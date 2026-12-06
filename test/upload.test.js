@@ -61,15 +61,21 @@ test('upload: grava o original intacto, somente leitura, e é idempotente por (e
   assert.equal(r2.status, 200);
   assert.deepEqual(r2.body, { id: r1.body.id, status: 'duplicada' });
 
-  // mesmo nome com outro conteúdo: não sobrescreve o original
-  const r3 = await upload(t, ev.id, token, fields, await testJpeg({ seed: 3 }));
-  assert.deepEqual(r3.body, { id: r1.body.id, status: 'duplicada' });
+  // mesmo nome com outro conteúdo (outro fotógrafo com o mesmo evento na câmera): é outra foto, não sobrescreve o original
+  const other = await testJpeg({ seed: 3 });
+  const r3 = await upload(t, ev.id, token, { ...fields, highlight: 'false' }, other);
+  assert.equal(r3.status, 201);
+  assert.notEqual(r3.body.id, r1.body.id);
+  assert.equal(t.S.photo(r3.body.id).name, `2026-12-05_corrida_0001_${sha(other).slice(0, 8)}.jpg`);
+  assert.equal(t.S.photo(r3.body.id).highlight, 0);
+  const r4 = await upload(t, ev.id, token, fields, other);
+  assert.deepEqual(r4.body, { id: r3.body.id, status: 'duplicada' });
 
   const p = t.S.photo(r1.body.id);
   const stored = fs.readFileSync(p.path);
   assert.equal(sha(stored), sha(jpg), 'original byte a byte');
   assert.equal(fs.statSync(p.path).mode & 0o222, 0, 'original sem permissão de escrita');
-  assert.equal(p.highlight, 1); assert.equal(p.camera_file, 'DSC00001'); assert.equal(p.taken_at, 1796544000000);
+  assert.equal(p.highlight, 1); assert.equal(p.camera_file, 'DSC00001'); assert.equal(p.taken_at, 1796544000000 + 3 * 3600000); // ms = relógio da câmera (UTC-3)
   assert.equal(t.dbq.get('SELECT COUNT(*) n FROM photos WHERE event_id = ? AND name = ?', ev.id, fields.name).n, 1);
 });
 
@@ -94,8 +100,8 @@ test('upload: data da foto vem do EXIF quando takenAt não é enviado; reenvio c
   const img = await testJpeg({ seed: 31, date: '2026:12:05 07:15:30' });
   const r = await upload(t, ev.id, token, { name: '2026-12-05_corrida_0004.jpg', highlight: 'false' }, img);
   const p = t.S.photo(r.body.id);
-  assert.ok(p.taken_at > 0);
-  assert.equal(new Date(p.taken_at).getUTCMinutes(), 15);
+  // EXIF sem fuso, lido no fuso da plataforma (America/Sao_Paulo, UTC-3): 07:15:30 local = 10:15:30 UTC
+  assert.equal(p.taken_at, Date.UTC(2026, 11, 5, 10, 15, 30));
   await upload(t, ev.id, token, { name: '2026-12-05_corrida_0004.jpg', highlight: 'true' }, img);
   assert.equal(t.S.photo(r.body.id).highlight, 1);
 });
@@ -124,6 +130,16 @@ test('retomada: /photos/exists diz quais nomes já chegaram', async () => {
   assert.deepEqual(await r.json(), { existentes: ['2026-12-05_corrida_0001.jpg'] });
 });
 
+test('retomada com tamanhos: mesmo nome com outro tamanho (outra câmera) não conta como existente', async () => {
+  const nome = '2026-12-05_corrida_0001.jpg';
+  const size = t.dbq.get('SELECT size FROM photos WHERE event_id = ? AND name = ?', ev.id, nome).size;
+  const r = await fetch(`${t.base}/api/events/${ev.id}/photos/exists`, {
+    method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ names: [nome, nome, 'nao-existe.jpg'], sizes: [size, size + 1, 10] }),
+  });
+  assert.deepEqual(await r.json(), { existentes: [nome] });
+});
+
 test('após o recebimento a fila gera miniatura e prévia', async () => {
   await t.jobs.idle();
   const list = await t.admin('GET', `/events/${ev.id}/photos`);
@@ -138,4 +154,23 @@ test('trocar a senha do painel derruba as sessões abertas', async () => {
   t.cfg.adminPassword = 'senha-nova';
   assert.equal((await t.admin('GET', '/events')).status, 401);
   t.cfg.adminPassword = 'senha-teste';
+});
+
+test('upload: takenAt ISO com fuso grava o instante certo; número (app antigo) é relógio no fuso; inválido cai no EXIF', async () => {
+  const casos = [
+    ['2026-12-05T09:15:02-03:00', Date.UTC(2026, 11, 5, 12, 15, 2)],
+    ['2026-12-05T09:15:02.250+01:00', Date.UTC(2026, 11, 5, 8, 15, 2, 250)],
+    ['2026-12-05T09:15:02Z', Date.UTC(2026, 11, 5, 9, 15, 2)],
+    ['2026-12-05T09:15:02', Date.UTC(2026, 11, 5, 12, 15, 2)], // sem fuso: fuso da plataforma
+    [String(Date.UTC(2026, 11, 5, 1, 2, 3)), Date.UTC(2026, 11, 5, 4, 2, 3)], // app ≤ 0.24.2: relógio 01:02:03 em UTC-3
+    ['2026-02-30T09:00:00-03:00', Date.UTC(2026, 11, 5, 8, 30, 0) + 3 * 3600000], // dia inexistente: EXIF
+    ['ontem', Date.UTC(2026, 11, 5, 8, 30, 0) + 3 * 3600000], // ignorado: EXIF 08:30 em UTC-3
+    ['2026-13-05T09:15:02-03:00', Date.UTC(2026, 11, 5, 11, 30, 0)],
+  ];
+  let seed = 200;
+  for (const [takenAt, esperado] of casos) {
+    const r = await upload(t, ev.id, token, { name: `2026-12-05_fuso_${seed}.jpg`, takenAt }, await testJpeg({ seed: seed++ }));
+    assert.equal(r.status, 201, takenAt);
+    assert.equal(t.S.photo(r.body.id).taken_at, esperado, takenAt);
+  }
 });

@@ -4,13 +4,30 @@ import fs from 'node:fs';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
 const FONT = 'DejaVu Sans, Helvetica, Arial, sans-serif';
-export const ESTILOS = { faixa: 'Faixa embaixo', borda: 'Borda fina com etiqueta', cantos: 'Cantos (selo do patrocinador)' };
+export const ESTILOS = { faixa: 'Faixa embaixo', borda: 'Borda fina com etiqueta', cantos: 'Cantos (selo do patrocinador)', patrocinadores: 'Faixa com logos dos patrocinadores' };
 
-export async function frameTemplate({ width, height, estilo = 'faixa', cor = '#111111', corTexto = '#ffffff', titulo = '', subtitulo = '', patrocinador = '', logoPath = null }) {
+export async function frameTemplate({ width, height, estilo = 'faixa', cor = '#111111', corTexto = '#ffffff', titulo = '', subtitulo = '', patrocinador = '', logoPath = null, logos = [] }) {
   const m = Math.min(width, height);
   const vertical = height > width;
   let svg;
-  if (estilo === 'borda') {
+  const extra = []; // camadas além do SVG (logos dos patrocinadores)
+  if (estilo === 'patrocinadores') {
+    // faixa na base com os logos lado a lado, em células iguais; na vertical, mais de 4 logos vão em duas linhas
+    const n = Math.max(1, logos.length), rows = vertical && n > 4 ? 2 : 1, perRow = Math.ceil(n / rows);
+    const rowH = Math.round(height * (vertical ? 0.075 : 0.1)), bh = rowH * rows + Math.round(rowH * 0.3), pad = Math.round(m * 0.03);
+    const y0 = height - bh, cellW = (width - pad * 2) / perRow;
+    svg = `<rect y="${y0}" width="${width}" height="${bh}" fill="${cor}" fill-opacity=".94"/>
+      <rect y="${y0}" width="${width}" height="${Math.max(2, Math.round(bh * 0.03))}" fill="${corTexto}" fill-opacity=".5"/>
+      ${logos.length ? '' : `<text x="${width / 2}" y="${y0 + bh * 0.6}" text-anchor="middle" font-family="${FONT}" font-weight="800" font-size="${Math.round(rowH * 0.32)}" fill="${corTexto}">${esc(patrocinador || titulo)}</text>`}`;
+    for (let i = 0; i < logos.length; i++) {
+      if (!fs.existsSync(logos[i])) continue;
+      const r = Math.floor(i / perRow), inRow = r === rows - 1 ? n - perRow * (rows - 1) : perRow, c = i - r * perRow;
+      const rowPad = (width - pad * 2 - cellW * inRow) / 2; // a última linha incompleta fica centrada
+      const logo = await sharp(logos[i]).resize({ width: Math.round(cellW * 0.78), height: Math.round(rowH * 0.72), fit: 'inside' }).png().toBuffer();
+      const lm = await sharp(logo).metadata();
+      extra.push({ input: logo, left: Math.round(pad + rowPad + cellW * c + (cellW - lm.width) / 2), top: Math.round(y0 + rowH * 0.15 + rowH * r + (rowH - lm.height) / 2) });
+    }
+  } else if (estilo === 'borda') {
     const b = Math.round(m * 0.018), fs1 = Math.round(m * 0.03);
     const lw = Math.round(Math.min(width * 0.8, (titulo.length + 4) * fs1 * 0.62));
     svg = `<rect x="${b / 2}" y="${b / 2}" width="${width - b}" height="${height - b}" fill="none" stroke="${cor}" stroke-width="${b}"/>
@@ -38,7 +55,7 @@ export async function frameTemplate({ width, height, estilo = 'faixa', cor = '#1
            <text x="${pad}" y="${y0 + bh * 0.8}" font-family="${FONT}" font-size="${fs1 * 0.6}" fill="${corTexto}" fill-opacity=".85">${esc(subtitulo)}</text>
            ${patrocinador ? `<text x="${width - pad}" y="${y0 + bh * 0.62}" text-anchor="end" font-family="${FONT}" font-weight="700" font-size="${fs1 * 0.75}" fill="${corTexto}">${esc(patrocinador)}</text>` : ''}`}`;
   }
-  const layers = [{ input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${svg}</svg>`), top: 0, left: 0 }];
+  const layers = [{ input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${svg}</svg>`), top: 0, left: 0 }, ...extra];
   if (logoPath && fs.existsSync(logoPath)) {
     const lh = Math.round(m * 0.07);
     const logo = await sharp(logoPath).resize({ height: lh, width: Math.round(width * 0.25), fit: 'inside' }).png().toBuffer();

@@ -41,16 +41,45 @@ export async function probe(bin, file) {
   return { width, height, duration: d ? +d[1] * 3600 + +d[2] * 60 + +d[3] : 0, hasAudio: /Stream #.*Audio:/.test(err) };
 }
 
+/** Roda `ffmpeg -version`: {ok, caminho, versao} ou {ok:false, caminho, erro}. */
+export function checkFfmpeg(bin, timeoutMs = 5000) {
+  return new Promise((res) => {
+    let out = '', done = false, timer = null;
+    const fim = (r) => { if (!done) { done = true; clearTimeout(timer); res({ caminho: bin, ...r }); } };
+    let p;
+    try { p = spawn(bin, ['-hide_banner', '-version'], { stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { return fim({ ok: false, erro: e.message }); }
+    timer = setTimeout(() => { p.kill('SIGKILL'); fim({ ok: false, erro: 'não respondeu' }); }, timeoutMs);
+    p.stdout.on('data', (d) => { if (out.length < 4000) out += d; });
+    p.on('error', (e) => fim({ ok: false, erro: e.code === 'ENOENT' ? 'não encontrado' : e.message }));
+    p.on('close', (code) => {
+      const v = /ffmpeg version (\S+)/i.exec(out);
+      fim(code === 0 && v ? { ok: true, versao: v[1] } : { ok: false, erro: code === 0 ? 'não parece o FFmpeg' : `saiu com ${code}` });
+    });
+  });
+}
+
 export function setupVideo({ cfg, dbq, jobs, S }) {
   const ffmpeg = resolveFfmpeg(cfg.ffmpeg);
   const V = { ffmpeg };
+
+  // Para Ajustes › Sistema: o resultado bom fica 5 min; a falta é checada de novo a cada pedido
+  // (assim instalar o FFmpeg aparece sem reiniciar)
+  let ffmpegOk = null, ffmpegEm = 0;
+  V.ffmpegStatus = async () => {
+    if (ffmpegOk && Date.now() - ffmpegEm < 5 * 60000) return ffmpegOk;
+    const r = await checkFfmpeg(ffmpeg);
+    ffmpegOk = r.ok ? r : null; ffmpegEm = Date.now();
+    return r;
+  };
 
   V.ingestVideo = async ({ eventId, tmpPath, name, takenAt, highlight }) => {
     const ev = S.event(eventId);
     if (!ev) { await fsp.rm(tmpPath, { force: true }); return { code: 404, body: { error: 'evento não encontrado' } }; }
     const sha = await sha256File(tmpPath); const size = (await fsp.stat(tmpPath)).size;
-    const dup = dbq.get('SELECT id FROM videos WHERE event_id = ? AND (name = ? OR sha256 = ?)', ev.id, name, sha);
+    const dup = dbq.get('SELECT id FROM videos WHERE event_id = ? AND sha256 = ?', ev.id, sha);
     if (dup) { await fsp.rm(tmpPath, { force: true }); return { code: 200, body: { id: dup.id, status: 'duplicada' } }; }
+    // mesmo nome com outro conteúdo é outro vídeo (duas câmeras com o mesmo evento): nome desambiguado, como nas fotos
+    if (dbq.get('SELECT 1 FROM videos WHERE event_id = ? AND name = ?', ev.id, name)) name = name.replace(/(\.[^.]+)$/, `_${sha.slice(0, 8)}$1`);
     const d = S.dir('videos', String(ev.id)); fs.mkdirSync(d, { recursive: true });
     const dest = path.join(d, name);
     const r = dbq.run('INSERT INTO videos(event_id, name, sha256, size, path, highlight, taken_at) VALUES (?,?,?,?,?,?,?)', ev.id, name, sha, size, dest, highlight ? 1 : 0, takenAt || null);
@@ -100,8 +129,9 @@ export function setupVideo({ cfg, dbq, jobs, S }) {
       }
       // camadas (moldura + marca d'água) prontas num PNG do tamanho da saída
       const layers = [];
-      if (params.moldura) { const f = await frameLayer(outW, outH, pickFrame(S.frameFor(ev), outW, outH)); if (f) layers.push(f); }
-      if (params.marca) layers.push(...await watermarkLayers(outW, outH, S.watermarkFor(ev), S.eventCtx(ev)));
+      let inset;
+      if (params.moldura) { const f = await frameLayer(outW, outH, pickFrame(S.frameFor(ev), outW, outH)); if (f) { ({ inset } = f); delete f.inset; layers.push(f); } }
+      if (params.marca) layers.push(...await watermarkLayers(outW, outH, S.watermarkFor(ev), S.eventCtx(ev), inset));
       const args = ['-hide_banner', '-y'];
       if (params.inicio) args.push('-ss', String(Number(params.inicio)));
       if (params.fim) args.push('-to', String(Number(params.fim)));

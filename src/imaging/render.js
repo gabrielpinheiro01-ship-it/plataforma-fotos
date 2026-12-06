@@ -116,8 +116,8 @@ export async function render(opts) {
   if (nit > 0) b = b.sharpen({ sigma: 0.5 + (Math.min(100, nit) / 100) * 1.5 });
   const layers = [];
   const fl = await frameLayer(info.width, info.height, pickFrame(frame, info.width, info.height));
-  if (fl) layers.push(fl);
-  layers.push(...await watermarkLayers(info.width, info.height, watermark, ctx));
+  if (fl) { const { inset, ...l } = fl; layers.push(l); }
+  layers.push(...await watermarkLayers(info.width, info.height, watermark, ctx, fl?.inset));
   if (params.vinheta) {
     const v = Math.max(0, Math.min(100, Number(params.vinheta))) / 100;
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${info.width}" height="${info.height}"><defs><radialGradient id="g" cx="50%" cy="50%" r="75%"><stop offset="55%" stop-color="#000" stop-opacity="0"/><stop offset="100%" stop-color="#000" stop-opacity="${v * 0.75}"/></radialGradient></defs><rect width="100%" height="100%" fill="url(#g)"/></svg>`;

@@ -68,6 +68,30 @@ test('molduras-modelo: gera horizontal e vertical e cada foto usa a da sua orien
   assert.equal((await sharp(guia.body).metadata()).height, 6000);
 });
 
+test('moldura-modelo com logos dos patrocinadores: faixa embaixo com os logos, horizontal e vertical', async () => {
+  const logo = (r, g, b) => sharp({ create: { width: 300, height: 120, channels: 4, background: { r, g, b, alpha: 1 } } }).png().toBuffer();
+  const fd = new FormData();
+  for (const [i, c] of [[255, 0, 0], [0, 200, 0], [0, 0, 255]].entries()) fd.append('files', new Blob([await logo(...c)], { type: 'image/png' }), `p${i}.png`);
+  const up = await t.admin('POST', `/events/${ev.id}/patrocinadores`, fd);
+  assert.equal(up.status, 200); assert.equal(up.body.length, 3);
+  const r = await t.admin('POST', `/events/${ev.id}/molduras-modelo`, { estilo: 'patrocinadores', cor: '#ffffff' });
+  assert.equal(r.status, 201);
+  for (const o of ['horizontal', 'vertical']) {
+    const png = t.dbq.get('SELECT path FROM frames WHERE id = ?', r.body[o]).path;
+    const m = await sharp(png).metadata();
+    const { data, info } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
+    const row = Math.round(m.height * (o === 'vertical' ? 0.97 : 0.96));
+    const cores = new Set();
+    for (let x = 0; x < info.width; x += 20) { const i = (row * info.width + x) * 4; if (data[i + 3] > 200) cores.add(`${data[i] > 200 ? 'R' : ''}${data[i + 1] > 150 ? 'G' : ''}${data[i + 2] > 200 ? 'B' : ''}`); }
+    for (const c of ['R', 'G', 'B']) assert.ok(cores.has(c), `${o}: logo ${c} na faixa (${[...cores]})`);
+    const meio = (Math.round(m.height / 2) * info.width + Math.round(info.width / 2)) * 4;
+    assert.equal(data[meio + 3], 0, `${o}: centro da foto transparente`);
+  }
+  const del = await t.admin('DELETE', `/events/${ev.id}/patrocinadores/${up.body[0]}`);
+  assert.equal(del.body.length, 2);
+  assert.equal((await t.admin('DELETE', `/events/${ev.id}/patrocinadores`)).body.length, 0);
+});
+
 test('variações: correção, enquadrada na pessoa, P&B e vertical 9:16 só para horizontais', async () => {
   const h = t.dbq.get("SELECT id FROM photos WHERE name = 'h.jpg'").id;
   const v = t.dbq.get("SELECT id FROM photos WHERE name = 'v.jpg'").id;
@@ -98,4 +122,27 @@ test('variações automáticas no recebimento quando o evento pede', async () =>
   const r = await upload(t, ev.id, token, { name: 'auto.jpg' }, await testJpeg({ seed: 44 }));
   await t.jobs.idle();
   assert.equal(t.dbq.get("SELECT COUNT(*) n FROM versions WHERE photo_id = ? AND kind LIKE 'var_%'", r.body.id).n, 4);
+});
+
+test('logos dos patrocinadores: limite de 8, envios simultâneos, arquivo ruim e evento apagado', async () => {
+  const fs = await import('node:fs');
+  const logo = (r) => sharp({ create: { width: 200, height: 80, channels: 4, background: { r, g: 10, b: 10, alpha: 1 } } }).png().toBuffer();
+  const lote = async (n, extra) => { const fd = new FormData(); for (let i = 0; i < n; i++) fd.append('files', new Blob([await logo(20 * i)], { type: 'image/png' }), `l${i}.png`); if (extra) fd.append('files', new Blob([extra], { type: 'image/png' }), 'ruim.png'); return fd; };
+  const e = (await t.admin('POST', '/events', { nome: 'Logos', tipo: 'corrida', data: '2026-12-06' })).body;
+  // 9 de uma vez: 400 com mensagem clara
+  const nove = await t.admin('POST', `/events/${e.id}/patrocinadores`, await lote(9));
+  assert.equal(nove.status, 400); assert.match(nove.body.error, /8 logos/);
+  // um arquivo ruim recusa o lote inteiro
+  const ruim = await t.admin('POST', `/events/${e.id}/patrocinadores`, await lote(2, Buffer.from('não é imagem')));
+  assert.equal(ruim.status, 400);
+  assert.equal((await t.admin('GET', `/events/${e.id}/patrocinadores`)).body.length, 0);
+  // dois envios juntos: os 6 ficam
+  const [a, b] = await Promise.all([t.admin('POST', `/events/${e.id}/patrocinadores`, await lote(3)), t.admin('POST', `/events/${e.id}/patrocinadores`, await lote(3))]);
+  assert.equal(a.status, 200); assert.equal(b.status, 200);
+  assert.equal((await t.admin('GET', `/events/${e.id}/patrocinadores`)).body.length, 6);
+  // mais 3 passaria de 8
+  assert.equal((await t.admin('POST', `/events/${e.id}/patrocinadores`, await lote(3))).status, 400);
+  // apagar o evento apaga os logos: um evento novo com o mesmo id não os herda
+  assert.equal((await t.admin('DELETE', `/events/${e.id}`)).status, 200);
+  assert.equal(fs.readdirSync(`${t.dataDir}/logos`).filter((n) => n.startsWith(`${e.id}-pat-`)).length, 0);
 });

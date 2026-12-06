@@ -16,8 +16,12 @@ const GRAV = {
 
 // Gera as camadas (para sharp.composite) da marca d'água: texto em SVG e logo PNG opcional.
 // wm = { texto, logoPath, opacidade (0..100), posicao, escala (0.5..3), modo: 'canto'|'repetir' }
-export async function watermarkLayers(width, height, wm, ctx) {
+// inset = { top, bottom } em px: faixas opacas da moldura; a marca d'água fica na área livre entre elas.
+export async function watermarkLayers(width, height, wm, ctx, inset = {}) {
   if (!wm || (!wm.texto && !wm.logoPath)) return [];
+  let y0 = Math.max(0, inset.top || 0), y1 = height - Math.max(0, inset.bottom || 0);
+  if (y1 - y0 < height * 0.4) { y0 = 0; y1 = height; }
+  const areaH = y1 - y0;
   const opacity = Math.max(0, Math.min(100, wm.opacidade ?? 60)) / 100;
   const scale = Number(wm.escala) || 1;
   const pos = GRAV[wm.posicao] ? wm.posicao : 'southeast';
@@ -35,7 +39,8 @@ export async function watermarkLayers(width, height, wm, ctx) {
 </pattern></defs><rect width="100%" height="100%" fill="url(#p)"/></svg>`;
     } else {
       const [anchor, fx, fy] = GRAV[pos];
-      const x = Math.round(width * fx), y = Math.round(height * fy);
+      const x = Math.round(width * fx);
+      const y = Math.round(Math.max(y0 + fontSize * 0.6, Math.min(y1 - fontSize * 0.6, y0 + areaH * fy)));
       svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">
 <text x="${x + Math.max(1, fontSize / 14)}" y="${y + Math.max(1, fontSize / 14)}" text-anchor="${anchor}" dominant-baseline="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="${fontSize}" font-weight="700" fill="#000" fill-opacity="${opacity * 0.5}">${esc(text)}</text>
 <text x="${x}" y="${y}" text-anchor="${anchor}" dominant-baseline="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="${fontSize}" font-weight="700" fill="#fff" fill-opacity="${opacity}">${esc(text)}</text></svg>`;
@@ -56,13 +61,13 @@ export async function watermarkLayers(width, height, wm, ctx) {
     let left = fx < 0.4 ? margin : fx > 0.6 ? width - lw - margin : Math.round((width - lw) / 2);
     let top;
     if (text && wm.modo !== 'repetir') {
-      const ty = height * fy;
+      const ty = y0 + areaH * fy;
       top = fy > 0.6 ? Math.round(ty - fontSize * 0.8 - lh - margin * 0.3) : Math.round(ty + fontSize * 0.8 + margin * 0.3);
     } else {
-      top = fy < 0.4 ? margin : fy > 0.6 ? height - lh - margin : Math.round((height - lh) / 2);
+      top = fy < 0.4 ? y0 + margin : fy > 0.6 ? y1 - lh - margin : Math.round(y0 + (areaH - lh) / 2);
     }
     left = Math.max(0, Math.min(width - lw, left));
-    top = Math.max(0, Math.min(height - lh, top));
+    top = Math.max(y0, Math.min(y1 - lh, top));
     layers.push({ input: logo, left, top });
   }
   return layers;
@@ -77,5 +82,16 @@ export async function frameLayer(width, height, frame) {
     return { input, gravity: frame.posicao || 'southeast' };
   }
   const input = await sharp(frame.path).resize({ width, height, fit: 'fill' }).png().toBuffer();
-  return { input, top: 0, left: 0 };
+  return { input, top: 0, left: 0, inset: await opaqueBands(input, height) };
+}
+
+// Altura (px) das faixas opacas no alto e no pé da moldura (linhas com o alfa cheio em 90% da largura).
+async function opaqueBands(png, height) {
+  const H = 200;
+  const { data, info } = await sharp(png).resize({ width: 100, height: H, fit: 'fill' }).ensureAlpha().extractChannel(3).raw().toBuffer({ resolveWithObject: true });
+  const full = (y) => { let n = 0; for (let x = 0; x < info.width; x++) if (data[y * info.width + x] > 200) n++; return n > info.width * 0.9; };
+  let top = 0; while (top < H && full(top)) top++;
+  let bot = 0; while (bot < H && full(H - 1 - bot)) bot++;
+  if (top >= H) return {};
+  return { top: Math.ceil((top / H) * height), bottom: Math.ceil((bot / H) * height) };
 }

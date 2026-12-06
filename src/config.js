@@ -1,5 +1,6 @@
 // Configuração lida do ambiente (.env é carregado em src/index.js).
 import path from 'node:path';
+import { FUSO_PADRAO, fusoValido } from './tempo.js';
 
 function num(v, d) { const n = Number(v); return Number.isFinite(n) ? n : d; }
 function bool(v, d = false) { if (v === undefined || v === '') return d; return /^(1|true|sim|yes)$/i.test(v); }
@@ -23,6 +24,8 @@ export function loadConfig(env = process.env) {
     workers: num(env.WORKERS, 2),
     exiftool: env.EXIFTOOL_PATH || 'exiftool',
     ffmpeg: env.FFMPEG_PATH || '',
+    // Fuso das câmeras: a hora do EXIF (sem fuso) e um takenAt sem fuso são lidos nele
+    fuso: fusoValido(env.FUSO_HORARIO || FUSO_PADRAO) ? (env.FUSO_HORARIO || FUSO_PADRAO) : FUSO_PADRAO,
     tesseract: env.TESSERACT_PATH || 'tesseract',
     ai: {
       provider: env.AI_PROVIDER || 'fake',

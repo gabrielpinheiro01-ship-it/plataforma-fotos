@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import exifReader from 'exif-reader';
 import sharp from 'sharp';
+import { FUSO_PADRAO, parseOffset, relogioParaInstante } from '../tempo.js';
 
 const run = promisify(execFile);
 let available = null;
@@ -13,7 +14,9 @@ export async function exiftoolAvailable(bin) {
 }
 
 // Lê data/hora da foto (DateTimeOriginal) e dimensões a partir do arquivo.
-export async function readPhotoInfo(file) {
+// O EXIF guarda a hora do relógio sem fuso (o exif-reader a devolve como se fosse UTC): vira instante
+// com OffsetTimeOriginal, quando a câmera grava, ou com o fuso da plataforma.
+export async function readPhotoInfo(file, { fuso = FUSO_PADRAO } = {}) {
   const m = await sharp(file).metadata();
   const swap = (m.orientation || 1) >= 5;
   let takenAt = null;
@@ -21,7 +24,10 @@ export async function readPhotoInfo(file) {
     try {
       const ex = exifReader(m.exif);
       const d = ex?.Photo?.DateTimeOriginal || ex?.Image?.DateTime;
-      if (d instanceof Date && !Number.isNaN(d.getTime())) takenAt = d.getTime();
+      if (d instanceof Date && !Number.isNaN(d.getTime())) {
+        const off = parseOffset(ex?.Photo?.OffsetTimeOriginal ?? ex?.Photo?.OffsetTime);
+        takenAt = off === null ? relogioParaInstante(d.getTime(), fuso) : d.getTime() - off * 60000;
+      }
     } catch { /* EXIF ilegível: segue sem data */ }
   }
   return { width: swap ? m.height : m.width, height: swap ? m.width : m.height, takenAt, format: m.format };

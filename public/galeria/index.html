@@ -151,7 +151,8 @@ function barra() {
   const fotos = D.fotos.filter((f) => sel.has(f.id));
   const nb = fotos.filter(baixavel).length;
   const b = document.createElement('div'); b.className = 'barra';
-  b.innerHTML = `<span class="n">${sel.size}</span>${nb ? `<button data-a="share">Compartilhar</button><button data-a="zip">Baixar ZIP</button>` : ''}${D.venda && !compra ? `<button class="pri" data-a="comprar">Comprar ${reais(D.venda.precoFotoCentavos * sel.size)}</button>` : ''}`;
+  const vende = D.venda && !compra;
+  b.innerHTML = `<span class="n">${sel.size}</span>${nb ? `<button data-a="share">Compartilhar</button><button data-a="zip">Baixar ZIP</button>` : ''}${vende ? `<button class="pri" data-a="comprar">Comprar ${reais(D.venda.precoFotoCentavos * sel.size)}</button>` : ''}${!nb && !vende && !compra ? '<span class="n" style="font-weight:400;opacity:.75">Só prévias: peça as fotos ao fotógrafo</span>' : ''}`;
   b.onclick = async (e) => {
     const a = e.target.dataset.a;
     if (a === 'zip') location.href = `${base}/zip${q}${q ? '&' : '?'}ids=${[...sel].join(',')}`;

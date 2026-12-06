@@ -3,6 +3,7 @@ import express from 'express';
 import fsp from 'node:fs/promises';
 import { isPrivateHttpOrigin } from '../auth.js';
 import { safeName } from '../services.js';
+import { parseTakenAt } from '../tempo.js';
 import { uploader, requireDeviceOrAdmin, ah } from './common.js';
 
 export function cameraApi(ctx) {
@@ -42,11 +43,10 @@ export function cameraApi(ctx) {
     if (!req.file) return res.status(400).json({ error: 'falta o campo file' });
     const name = safeName(req.body.name || req.file.originalname);
     if (!name || !/\.jpe?g$/i.test(name)) { await fsp.rm(req.file.path, { force: true }); return res.status(400).json({ error: 'name inválido (use algo como 2026-12-05_corrida_0001.jpg)' }); }
-    const takenAt = Number(req.body.takenAt);
     const out = await S.ingestPhoto({
       eventId: Number(req.params.id), tmpPath: req.file.path, name,
       cameraFile: req.body.cameraFile ? String(req.body.cameraFile).slice(0, 40) : null,
-      takenAt: Number.isFinite(takenAt) && takenAt > 0 ? takenAt : null,
+      takenAt: parseTakenAt(req.body.takenAt, cfg.fuso),
       highlight: /^(true|1|sim)$/i.test(String(req.body.highlight || '')),
       source: req.device ? 'api' : 'importacao',
     });
@@ -54,12 +54,19 @@ export function cameraApi(ctx) {
     res.status(out.code).json(out.body);
   }));
 
-  // Para retomar uma fila: diz quais nomes o evento já tem (aditivo ao contrato, opcional para o app da câmera).
+  // Para retomar uma fila: diz quais arquivos o evento já tem (aditivo ao contrato, opcional para o app da câmera).
+  // Com sizes (mesma ordem de names) só conta como existente o mesmo nome com o mesmo tamanho:
+  // o mesmo nome vindo de outra câmera é outra foto e precisa ser enviado.
   r.post('/events/:id/photos/exists', auth, (req, res) => {
     const names = Array.isArray(req.body?.names) ? req.body.names.slice(0, 5000).map(String) : [];
+    const sizes = Array.isArray(req.body?.sizes) ? req.body.sizes.slice(0, 5000).map(Number) : null;
     const ev = S.event(req.params.id); if (!ev) return res.status(404).json({ error: 'evento não encontrado' });
-    const have = new Set(dbq.all('SELECT name FROM photos WHERE event_id = ?', ev.id).map((x) => x.name));
-    res.json({ existentes: names.filter((n) => have.has(n)) });
+    const have = new Map();
+    for (const x of dbq.all('SELECT name, size FROM photos WHERE event_id = ?', ev.id)) {
+      if (!have.has(x.name)) have.set(x.name, new Set());
+      have.get(x.name).add(x.size);
+    }
+    res.json({ existentes: names.filter((n, i) => have.has(n) && (!sizes || !Number.isFinite(sizes[i]) || have.get(n).has(sizes[i]))) });
   });
 
   const upVideo = uploader(cfg, cfg.maxVideoMb);
@@ -67,7 +74,7 @@ export function cameraApi(ctx) {
     if (!req.file) return res.status(400).json({ error: 'falta o campo file' });
     const name = safeName(req.body.name || req.file.originalname);
     if (!name || !/\.(mp4|mov|m4v)$/i.test(name)) { await fsp.rm(req.file.path, { force: true }); return res.status(400).json({ error: 'name inválido (MP4/MOV)' }); }
-    const out = await V.ingestVideo({ eventId: Number(req.params.id), tmpPath: req.file.path, name, takenAt: Number(req.body.takenAt) || null, highlight: /^(true|1)$/i.test(String(req.body.highlight || '')) });
+    const out = await V.ingestVideo({ eventId: Number(req.params.id), tmpPath: req.file.path, name, takenAt: parseTakenAt(req.body.takenAt, cfg.fuso), highlight: /^(true|1)$/i.test(String(req.body.highlight || '')) });
     res.status(out.code).json(out.body);
   }));
 

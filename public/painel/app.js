@@ -496,7 +496,7 @@ async function abaPessoas(ev, body) {
     if (a === 'sem') { sessionStorage.setItem(`filtro${ev.id}`, 'sem_numero'); sessionStorage.removeItem(`peito${ev.id}`); location.hash = `#/evento/${ev.id}/galeria`; return; }
     const n = e.target.closest('.pessoa').dataset.n; const p = d.pessoas.find((x) => x.numero === n);
     if (a === 'ver') return verFotos(n);
-    if (a === 'link') { await navigator.clipboard?.writeText(linkCliente(n)); toast(`Link do ${n} copiado`); }
+    if (a === 'link') { if (await copiar(linkCliente(n))) toast(`Link do ${n} copiado`); }
     if (a === 'juntar') {
       const para = (prompt(`Juntar as ${p.fotos} foto(s) do número ${n} em qual número?`, '') || '').replace(/\D/g, '');
       if (!para || para === n) return;
@@ -556,7 +556,7 @@ async function abaTriagem(ev, body) {
 
 // ---- Moldura e marca d'água ----
 async function abaMarca(ev, body) {
-  const frames = await api('GET', `/frames?eventId=${ev.id}`);
+  const [frames, pats] = await Promise.all([api('GET', `/frames?eventId=${ev.id}`), api('GET', `/events/${ev.id}/patrocinadores`)]);
   const m = ev.marca;
   const f = h(`<div class="editor"><div>
     <div class="card"><h2>Moldura</h2>
@@ -564,10 +564,14 @@ async function abaMarca(ev, body) {
       <div class="form-grid"><div><label>Horizontal</label><select name="frameId"><option value="">Nenhuma</option>${frames.filter((x) => x.orientacao !== 'vertical').map((x) => `<option value="${x.id}" ${x.id === ev.frameId ? 'selected' : ''}>${esc(x.nome)}${x.patrocinador ? ` · ${esc(x.patrocinador)}` : ''}</option>`).join('')}</select></div>
       <div><label>Vertical</label><select name="frameVerticalId"><option value="">Nenhuma</option>${frames.filter((x) => x.orientacao !== 'horizontal').map((x) => `<option value="${x.id}" ${x.id === ev.frameVerticalId ? 'selected' : ''}>${esc(x.nome)}${x.patrocinador ? ` · ${esc(x.patrocinador)}` : ''}</option>`).join('')}</select></div></div>
       <h3>Gerar modelos (horizontal + vertical)</h3>
-      <div class="form-grid"><div><label>Estilo</label><select name="testilo"><option value="faixa">Faixa embaixo</option><option value="borda">Borda fina com etiqueta</option><option value="cantos">Selo no canto</option></select></div>
+      <div class="form-grid"><div><label>Estilo</label><select name="testilo"><option value="faixa">Faixa embaixo</option><option value="borda">Borda fina com etiqueta</option><option value="cantos">Selo no canto</option><option value="patrocinadores" ${pats.length ? 'selected' : ''}>Faixa com logos dos patrocinadores</option></select></div>
       <div><label>Patrocinador</label><input name="tpat" placeholder="opcional"></div>
       <div><label>Cor</label><input name="tcor" type="color" value="#111111"></div><div><label>Cor do texto</label><input name="tcortx" type="color" value="#ffffff"></div></div>
       <label class="inline" style="margin-top:8px"><input type="checkbox" name="tlogo"> Incluir o logo do evento</label>
+      <label style="margin-top:10px">Logos dos patrocinadores (PNG com fundo transparente, até 8)</label>
+      <div class="row logos-pat">${pats.map((n) => `<span class="logo-pat"><img src="/admin/api/events/${ev.id}/patrocinadores/${n}" alt=""><button data-a="sempat" data-n="${n}" title="Remover este logo" aria-label="Remover este logo">✕</button></span>`).join('')}
+        ${pats.length < 8 ? `<label class="btn" style="margin:0">Adicionar logos<input type="file" name="patlogos" accept="image/png" multiple hidden></label>` : ''}</div>
+      <p class="tiny">Escolha o estilo "Faixa com logos dos patrocinadores" e toque em Gerar e usar: os logos ficam lado a lado numa faixa embaixo, na horizontal e na vertical.</p>
       <p class="row"><button data-a="modelos" class="pri">Gerar e usar</button><a class="btn" href="/admin/api/molduras-modelo/guia/horizontal.png">Guia horizontal</a><a class="btn" href="/admin/api/molduras-modelo/guia/vertical.png">Guia vertical</a></p>
       <p class="tiny">Os guias têm o tamanho exato (6000×3376 e 3376×6000) para você desenhar a moldura no Canva ou no Photoshop e enviar abaixo.</p>
       <h3>Enviar moldura própria</h3>
@@ -585,7 +589,7 @@ async function abaMarca(ev, body) {
       <div class="slider"><span>Tamanho</span><input type="range" name="escala" min="0.3" max="4" step="0.1" value="${m.escala}"><output>${m.escala}×</output></div>
       <label>Logo (PNG)</label><div class="row"><label class="btn" style="margin:0">${m.logo ? 'Trocar logo' : 'Enviar logo'}<input type="file" name="logo" accept="image/png" hidden></label>${m.logo ? '<button data-a="semlogo" class="perigo">Remover logo</button>' : ''}</div>
       <p><button class="pri" data-a="salvar">Salvar marca d'água</button></p></div>
-  </div><div><div class="preview-box"><img alt="Prévia horizontal" data-o="horizontal"></div><div class="preview-box" style="margin-top:10px;position:static"><img alt="Prévia vertical" data-o="vertical" style="max-height:60vh"></div><p class="tiny">Prévias horizontal e vertical com a moldura e a marca atuais. As prévias e amostras do evento são refeitas quando você salva.</p></div></div>`);
+  </div><div class="previas"><div class="preview-box"><img alt="Prévia horizontal" data-o="horizontal"></div><div class="preview-box" style="margin-top:10px"><img alt="Prévia vertical" data-o="vertical" style="max-height:60vh"></div><p class="tiny">Prévias horizontal e vertical com a moldura e a marca atuais. As prévias e amostras do evento são refeitas quando você salva.</p></div></div>`);
   body.append(f);
   const recarregar = () => { f.querySelectorAll('.preview-box img').forEach((img) => { img.src = `/admin/api/events/${ev.id}/previa-marca?orientacao=${img.dataset.o}&t=${Date.now()}`; }); };
   recarregar();
@@ -603,11 +607,16 @@ async function abaMarca(ev, body) {
       await api('PATCH', `/events/${ev.id}`, fr.orientacao === 'vertical' ? { frameVerticalId: fr.id } : { frameId: fr.id });
       toast('Moldura enviada e aplicada ao evento'); route();
     }
+    if (n === 'patlogos' && e.target.files.length) {
+      const fd = new FormData(); for (const file of e.target.files) fd.append('files', file);
+      await api('POST', `/events/${ev.id}/patrocinadores`, fd); toast('Logos enviados'); route();
+    }
     if (n === 'logo' && e.target.files[0]) { const fd = new FormData(); fd.append('file', e.target.files[0]); await api('POST', `/events/${ev.id}/logo`, fd); toast('Logo enviado'); route(); }
   });
   f.onclick = async (e) => {
     const a = e.target.dataset.a; if (!a) return;
     if (a === 'semlogo') { await api('DELETE', `/events/${ev.id}/logo`); route(); }
+    if (a === 'sempat') { await api('DELETE', `/events/${ev.id}/patrocinadores/${e.target.dataset.n}`); route(); }
     if (a === 'modelos') {
       const v = (k) => f.querySelector(`[name=${k}]`);
       await api('POST', `/events/${ev.id}/molduras-modelo`, { estilo: v('testilo').value, patrocinador: v('tpat').value, cor: v('tcor').value, corTexto: v('tcortx').value, comLogo: v('tlogo').checked });
@@ -664,7 +673,7 @@ async function abaEntrega(ev, body) {
   f.onclick = async (e) => {
     const a = e.target.dataset.a; if (!a) return;
     const v = (k) => f.querySelector(`[name=${k}]`).value;
-    if (a === 'copiar') { await navigator.clipboard?.writeText(link); toast('Link copiado'); }
+    if (a === 'copiar') { if (await copiar(link)) toast('Link copiado'); }
     if (a === 'novolink' && confirm('O link antigo para de funcionar. Continuar?')) { await patch({ novoLink: true }, 'Link novo gerado'); route(); }
     if (a === 'senha') { await patch({ senha: v('senha') }, v('senha') ? 'Senha definida' : 'Galeria aberta'); route(); }
     if (a === 'semsenha') { await patch({ senha: '' }, 'Senha removida'); route(); }
@@ -763,13 +772,19 @@ async function viewAparelhos() {
   const c = h(`<div class="card"><h1>Aparelhos</h1><p class="muted small">Cada iPhone (ou outro cliente) usa um token próprio no header <code>Authorization: Bearer …</code>. Revogue se perder o aparelho.</p>
     <div class="row"><input name="nome" placeholder="iPhone 15" class="grow" style="max-width:300px"><button class="pri">Gerar token</button></div><div class="novo"></div>
     <table style="margin-top:14px"><tr><th>Nome</th><th>Final</th><th>Último uso</th><th></th></tr>
-    ${devs.map((d) => `<tr><td>${esc(d.nome)}</td><td class="mono">…${esc(d.token_fim)}</td><td class="tiny">${d.revogado ? 'revogado' : esc(d.last_seen || 'nunca')}</td><td>${d.revogado ? '' : `<button class="perigo" data-id="${d.id}">Revogar</button>`}</td></tr>`).join('')}</table></div>`);
+    ${devs.map((d) => linhaAparelho(d)).join('')}</table></div>`);
+  function linhaAparelho(d) { return `<tr><td>${esc(d.nome)}</td><td class="mono">…${esc(d.token_fim)}</td><td class="tiny">${d.revogado ? 'revogado' : esc(d.last_seen || 'nunca')}</td><td>${d.revogado ? '' : `<button class="perigo" data-id="${d.id}" data-nome="${esc(d.nome)}">Revogar</button>`}</td></tr>`; }
   c.querySelector('button.pri').onclick = async () => {
     const d = await api('POST', '/devices', { nome: c.querySelector('[name=nome]').value || 'iPhone' });
-    c.querySelector('.novo').innerHTML = `<p class="small">Token de <b>${esc(d.nome)}</b> — copie agora, ele não aparece de novo:</p><div class="token mono">${esc(d.token)}</div>
+    c.querySelector('.novo').innerHTML = `<p class="small">Token de <b>${esc(d.nome)}</b> — copie agora, ele não aparece de novo:</p><div class="row"><div class="token mono grow">${esc(d.token)}</div><button type="button" data-copiar="${esc(d.token)}">Copiar</button></div>
       <p class="tiny">No app da câmera, use o endereço <code>${esc(location.origin)}</code> e este token.</p>`;
+    // o aparelho novo entra no alto da lista, já com o botão Revogar
+    c.querySelector('table tr').insertAdjacentHTML('afterend', linhaAparelho({ ...d, token_fim: d.token.slice(-4), last_seen: null }));
+    c.querySelector('[name=nome]').value = '';
   };
-  c.onclick = async (e) => { if (e.target.dataset.id && confirm('Revogar este token?')) { await api('DELETE', `/devices/${e.target.dataset.id}`); viewAparelhos(); } };
+  c.onclick = async (e) => {
+    if (e.target.dataset.copiar) { if (await copiar(e.target.dataset.copiar, 'o token')) toast('Token copiado'); return; }
+    if (e.target.dataset.id && confirm(`Revogar o token de ${e.target.dataset.nome}? Esse aparelho para de enviar fotos.`)) { await api('DELETE', `/devices/${e.target.dataset.id}`); viewAparelhos(); } };
   $app.append(c);
 }
 
@@ -787,7 +802,10 @@ async function viewAjustes() {
     return c;
   };
   const prov = status.provedores;
-  const st = h(`<div class="card"><h2>Sistema</h2><p class="small">Provedores: IA <b>${prov.ia}</b> · OCR <b>${prov.ocr}</b> · rostos <b>${prov.rostos}</b> · pagamento <b>${prov.pagamento}</b>. Troque no <code>.env</code>.</p>
+  const ff = status.ffmpeg || {};
+  const ffTxt = ff.ok ? `<p class="small">Vídeos: FFmpeg <b>${esc(ff.versao)}</b> pronto.</p>`
+    : `<p class="small aviso-ffmpeg"><b>⚠ Falta o FFmpeg</b> (${esc(ff.caminho || 'ffmpeg')}: ${esc(ff.erro || 'não encontrado')}). Vídeos enviados ficam guardados, mas não são processados (moldura, marca d'água, 9:16). Instale o <code>ffmpeg</code> no servidor ou aponte <code>FFMPEG_PATH</code> no <code>.env</code> e reinicie.</p>`;
+  const st = h(`<div class="card"><h2>Sistema</h2>${ffTxt}<p class="small">Provedores: IA <b>${prov.ia}</b> · OCR <b>${prov.ocr}</b> · rostos <b>${prov.rostos}</b> · pagamento <b>${prov.pagamento}</b>. Troque no <code>.env</code>.</p>
     <p class="small">Fila: ${status.fila} tarefa(s). ${status.erros.length ? `Erros recentes:</p><ul class="tiny">${status.erros.map((x) => `<li>#${x.id} ${x.type}: ${esc(x.error)}</li>`).join('')}</ul><button data-a="limpar">Limpar erros</button>` : 'Sem erros.</p>'}</div>`);
   st.onclick = async (e) => { if (e.target.dataset.a === 'limpar') { await api('POST', '/status/limpar-erros', {}); viewAjustes(); } };
   $app.append(form, h('<div class="cols"></div>'));
@@ -806,3 +824,14 @@ async function viewAjustes() {
   pollStatus();
   route();
 })();
+
+// Copia o texto; se o navegador recusar a área de transferência, mostra o texto para copiar à mão.
+async function copiar(texto, rotulo = 'o link') {
+  try { await navigator.clipboard.writeText(texto); return true; } catch { /* segue para o plano B */ }
+  const ta = document.createElement('textarea'); ta.value = texto; ta.style.cssText = 'position:fixed;opacity:0';
+  document.body.append(ta); ta.select();
+  let ok = false; try { ok = document.execCommand('copy'); } catch { ok = false; }
+  ta.remove();
+  if (!ok) window.prompt(`Copie ${rotulo}:`, texto);
+  return ok;
+}
