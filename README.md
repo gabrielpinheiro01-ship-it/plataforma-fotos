@@ -196,6 +196,18 @@ O processamento pesado roda numa fila gravada no SQLite. Se o servidor reiniciar
 
 Leia o [CONTRIBUTING.md](CONTRIBUTING.md): fork + pull request, `npm test` verde, original sempre em qualidade total, textos em português. Falhas de segurança: [SECURITY.md](SECURITY.md).
 
+## Agradecimentos
+
+Este projeto só existe porque outras pessoas abriram o caminho antes. Obrigado a:
+
+- **[Oein](https://github.com/Oein)**, autor do [ILCE Remote (sony-remote-reboot)](https://github.com/Oein/sony-remote-reboot): o app que roda dentro da câmera, serve a página do celular e lê as fotos do cartão. O nosso app da câmera é um fork dele.
+- **[ma1co](https://github.com/ma1co)**, pelo trabalho que tornou possível instalar apps nas câmeras Sony:
+  - [Sony-PMCA-RE](https://github.com/ma1co/Sony-PMCA-RE) (MIT): engenharia reversa das câmeras e a ferramenta de instalação (`pmca-console`);
+  - [OpenMemories-Framework](https://github.com/ma1co/OpenMemories-Framework) (MIT): os stubs e wrappers das APIs `com.sony.scalar.*` usados para compilar o app;
+  - [PMCADemo](https://github.com/ma1co/PMCADemo) (MIT): o app de exemplo, inclusive o modo de ponto de acesso Wi-Fi da câmera (`WifiDirectActivity`).
+- Às bibliotecas abertas em que a plataforma se apoia: [Express](https://expressjs.com/), [Multer](https://github.com/expressjs/multer), [sharp](https://sharp.pixelplumbing.com/) e libvips, [archiver](https://github.com/archiverjs/node-archiver), [exif-reader](https://github.com/devongovett/exif-reader), [FFmpeg](https://ffmpeg.org/), [ExifTool](https://exiftool.org/) (Phil Harvey) e [Tesseract](https://github.com/tesseract-ocr/tesseract).
+- A toda a comunidade que mantém viva a modificação de câmeras Sony sem gravar firmware.
+
 ## Licença e créditos
 
 Código desta plataforma: [MIT](LICENSE).
