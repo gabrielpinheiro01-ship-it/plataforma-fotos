@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f0f0f">
+<meta name="robots" content="noindex">
+<title>Galeria</title>
+<style>
+:root { --bg: #0f0f0f; --bg2: #1a1a1a; --line: #2e2e2e; --tx: #f0f0f0; --tx2: #a8a8a8; --ac: #e0a84f; --ac-tx: #1a1200; color-scheme: dark; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; background: var(--bg); color: var(--tx); font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+header.capa { padding: 40px 16px 20px; text-align: center; padding-top: max(40px, env(safe-area-inset-top)); }
+.tipo { font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--ac); }
+h1 { font-size: clamp(26px, 6vw, 40px); margin: 6px 0; font-weight: 650; letter-spacing: -.01em; }
+.sub { color: var(--tx2); }
+.foto { color: var(--tx2); font-size: 13px; margin-top: 8px; }
+.foto a { color: var(--tx); }
+.ferramentas { position: sticky; top: 0; z-index: 10; display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; padding: 10px 12px; background: rgba(15,15,15,.92); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+button, .btn { font: inherit; border: 1px solid var(--line); background: var(--bg2); color: var(--tx); padding: 8px 14px; border-radius: 99px; cursor: pointer; min-height: 40px; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
+button.pri { background: var(--ac); color: var(--ac-tx); border-color: var(--ac); font-weight: 600; }
+button:disabled { opacity: .45; }
+input { font: inherit; background: var(--bg2); color: var(--tx); border: 1px solid var(--line); border-radius: 99px; padding: 8px 14px; min-height: 40px; width: 130px; }
+.grade { columns: 3 260px; column-gap: 6px; padding: 8px; max-width: 1500px; margin: 0 auto; }
+@media (max-width: 560px) { .grade { columns: 2; column-gap: 4px; padding: 4px; } }
+.item { position: relative; break-inside: avoid; margin-bottom: 6px; border-radius: 4px; overflow: hidden; background: var(--bg2); cursor: pointer; }
+.item img { display: block; width: 100%; height: auto; }
+.item .chk { position: absolute; top: 8px; left: 8px; width: 26px; height: 26px; border-radius: 50%; border: 2px solid #fff; background: rgba(0,0,0,.3); display: none; place-items: center; font-size: 14px; color: transparent; }
+.selecionando .item .chk { display: grid; }
+.item.sel .chk { background: var(--ac); border-color: var(--ac); color: var(--ac-tx); }
+.item.sel { outline: 3px solid var(--ac); outline-offset: -3px; }
+.barra { position: fixed; bottom: max(14px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); display: flex; gap: 6px; padding: 8px; background: #1e1e1e; border: 1px solid #3a3a3a; border-radius: 99px; box-shadow: 0 10px 30px rgba(0,0,0,.5); z-index: 20; max-width: calc(100vw - 20px); overflow-x: auto; }
+.barra .n { padding: 0 10px; align-self: center; font-weight: 600; white-space: nowrap; }
+.lb { position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,.96); display: grid; grid-template-rows: auto 1fr auto; }
+.lb .top, .lb .bot { display: flex; gap: 8px; padding: 10px; justify-content: center; flex-wrap: wrap; }
+.lb .top { justify-content: flex-end; padding-top: max(10px, env(safe-area-inset-top)); }
+.lb .bot { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+.lb .img { display: grid; place-items: center; min-height: 0; }
+.lb img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.vazio, .aviso { text-align: center; color: var(--tx2); padding: 48px 16px; }
+.senha { max-width: 320px; margin: 18vh auto; text-align: center; }
+.senha input { width: 100%; margin: 12px 0; }
+.toast { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); background: #f2f2f2; color: #111; padding: 10px 16px; border-radius: 10px; z-index: 40; font-weight: 500; }
+footer.rodape { text-align: center; color: var(--tx2); font-size: 12px; padding: 30px 16px 120px; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script type="module">
+const slug = location.pathname.split('/')[2];
+const compra = /\/compra\/([\w-]+)/.exec(location.pathname)?.[1] || null;
+const base = `/g/${slug}`;
+const q = compra ? `?pedido=${encodeURIComponent(compra)}` : '';
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const app = document.getElementById('app');
+const fmt = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ''); return m ? `${m[3]}/${m[2]}/${m[1]}` : ''; };
+const reais = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const toast = (m) => { const t = document.createElement('div'); t.className = 'toast'; t.textContent = m; document.body.append(t); setTimeout(() => t.remove(), 2600); };
+
+let D, mostrando = [], sel = new Set(), selecionando = false;
+
+async function carregar() {
+  const r = await fetch(`${base}/api${q}`);
+  if (r.status === 401) return pedirSenha();
+  if (!r.ok) { app.innerHTML = '<div class="vazio">Galeria indisponível.</div>'; return; }
+  D = await r.json();
+  document.title = D.evento.nome;
+  if (compra) { const p = await fetch(`${base}/pedido/${compra}`).then((x) => x.json()); mostrando = D.fotos.filter((f) => p.ids?.includes(f.id)); D.pedido = p; }
+  else mostrando = D.fotos;
+  desenhar();
+  // link direto para as fotos de um número: /g/<link>?peito=285
+  const pe = new URLSearchParams(location.search).get('peito');
+  if (!compra && pe) {
+    const n = pe.replace(/\D/g, '');
+    const r = await fetch(`${base}/busca/peito/${encodeURIComponent(n)}`).then((x) => x.json());
+    filtrar(r.ids || [], `Peito ${n}`);
+    const i = $('#fpeito input'); if (i) i.value = n;
+  }
+}
+
+function pedirSenha() {
+  app.innerHTML = `<form class="senha"><h1>Galeria protegida</h1><p class="sub">Digite a senha que o fotógrafo enviou.</p><input type="password" name="s" autofocus><button class="pri" style="width:100%;justify-content:center">Entrar</button></form>`;
+  $('form').onsubmit = async (e) => {
+    e.preventDefault();
+    const r = await fetch(`${base}/entrar`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ senha: e.target.s.value }) });
+    r.ok ? carregar() : toast('Senha incorreta');
+  };
+}
+
+const arquivoUrl = (f, baixar) => `${base}/foto/${f.id}/${f.completa ? 'completa' : 'amostra'}${q}${baixar ? `${q ? '&' : '?'}baixar=1` : ''}`;
+const baixavel = (f) => f.completa || f.amostra;
+
+function desenhar() {
+  const e = D.evento, ft = D.fotografo;
+  app.innerHTML = `<header class="capa"><div class="tipo">${esc({ corrida: 'Corrida', casamento: 'Casamento', outro: 'Evento' }[e.tipo])}</div>
+    <h1>${esc(e.nome)}</h1><div class="sub">${fmt(e.data)}${e.local ? ` · ${esc(e.local)}` : ''}</div>
+    ${ft.nome ? `<div class="foto">Fotos de ${esc(ft.nome)}${ft.instagram ? ` · <a href="https://instagram.com/${esc(ft.instagram.replace('@', ''))}" target="_blank" rel="noopener">${esc(ft.instagram)}</a>` : ''}</div>` : ''}
+    ${compra ? `<p class="sub">${D.pedido?.status === 'pago' ? 'Compra confirmada. Suas fotos em resolução total, sem marca:' : 'Aguardando a confirmação do pagamento.'}</p>` : ''}</header>
+    <div class="ferramentas">
+      ${!compra && D.busca.peito ? '<form id="fpeito" style="display:flex;gap:6px"><input name="n" inputmode="numeric" placeholder="Nº de peito"><button>Buscar</button></form>' : ''}
+      ${!compra && D.busca.rosto ? '<label class="btn">Buscar pela selfie<input type="file" accept="image/*" capture="user" hidden id="selfie"></label>' : ''}
+      <button id="limpar" hidden>Ver todas</button>
+      <button id="selecionar">Selecionar</button>
+      ${mostrando.some(baixavel) ? '<a class="btn" id="zipTudo">Baixar tudo</a>' : ''}
+    </div>
+    <main class="grade"></main>
+    <footer class="rodape">${D.entregaCompleta || compra ? 'Toque numa foto para abrir, baixar ou compartilhar.' : 'Prévias com marca d\'água. As amostras liberadas podem ser baixadas.'}${D.venda && !compra ? ` Fotos em resolução total sem marca: ${reais(D.venda.precoFotoCentavos)} cada.` : ''}</footer>`;
+  grade();
+  $('#zipTudo')?.addEventListener('click', () => { location.href = `${base}/zip${q}${q ? '&' : '?'}ids=${mostrando.filter(baixavel).map((f) => f.id).join(',')}`; });
+  $('#selecionar').onclick = () => { selecionando = !selecionando; sel.clear(); document.body.classList.toggle('selecionando', selecionando); $('#selecionar').textContent = selecionando ? 'Cancelar' : 'Selecionar'; grade(); barra(); };
+  $('#fpeito')?.addEventListener('submit', async (ev) => {
+    ev.preventDefault(); const n = ev.target.n.value.trim(); if (!n) return;
+    const r = await fetch(`${base}/busca/peito/${encodeURIComponent(n)}`).then((x) => x.json());
+    filtrar(r.ids, `Peito ${n}`);
+  });
+  $('#selfie')?.addEventListener('change', async (ev) => {
+    const f = ev.target.files[0]; if (!f) return;
+    toast('Procurando…');
+    const fd = new FormData(); fd.append('selfie', f);
+    const r = await fetch(`${base}/busca/rosto`, { method: 'POST', body: fd }).then((x) => x.json());
+    filtrar((r.resultados || []).map((x) => x.id), 'Selfie');
+  });
+  $('#limpar').onclick = () => { mostrando = D.fotos; $('#limpar').hidden = true; grade(); };
+}
+
+function filtrar(ids, rotulo) {
+  const set = new Set(ids);
+  mostrando = D.fotos.filter((f) => set.has(f.id));
+  $('#limpar').hidden = false;
+  toast(mostrando.length ? `${rotulo}: ${mostrando.length} foto(s)` : `${rotulo}: nenhuma foto encontrada`);
+  grade();
+}
+
+function grade() {
+  const g = $('.grade');
+  if (!mostrando.length) { g.innerHTML = '<div class="vazio">Nenhuma foto aqui ainda.</div>'; return; }
+  g.innerHTML = mostrando.map((f, i) => `<div class="item${sel.has(f.id) ? ' sel' : ''}" data-i="${i}"><img loading="lazy" src="${base}/foto/${f.id}/previa" ${f.w && f.h ? `width="${f.w}" height="${f.h}"` : ''} alt=""><span class="chk">✓</span></div>`).join('');
+  g.onclick = (e) => {
+    const it = e.target.closest('.item'); if (!it) return;
+    const f = mostrando[Number(it.dataset.i)];
+    if (selecionando) { sel.has(f.id) ? sel.delete(f.id) : sel.add(f.id); it.classList.toggle('sel'); barra(); }
+    else abrir(Number(it.dataset.i));
+  };
+}
+
+function barra() {
+  document.querySelector('.barra')?.remove();
+  if (!selecionando || !sel.size) return;
+  const fotos = D.fotos.filter((f) => sel.has(f.id));
+  const nb = fotos.filter(baixavel).length;
+  const b = document.createElement('div'); b.className = 'barra';
+  b.innerHTML = `<span class="n">${sel.size}</span>${nb ? `<button data-a="share">Compartilhar</button><button data-a="zip">Baixar ZIP</button>` : ''}${D.venda && !compra ? `<button class="pri" data-a="comprar">Comprar ${reais(D.venda.precoFotoCentavos * sel.size)}</button>` : ''}`;
+  b.onclick = async (e) => {
+    const a = e.target.dataset.a;
+    if (a === 'zip') location.href = `${base}/zip${q}${q ? '&' : '?'}ids=${[...sel].join(',')}`;
+    if (a === 'share') compartilhar(fotos.filter(baixavel));
+    if (a === 'comprar') comprar([...sel]);
+  };
+  document.body.append(b);
+}
+
+// Compartilhar em lote (WhatsApp etc.): navigator.share com arquivos exige HTTPS.
+async function compartilhar(fotos) {
+  if (!fotos.length) return toast('Nenhuma foto liberada para compartilhar');
+  const texto = `${D.evento.nome} — ${location.origin}${base}`;
+  if (navigator.canShare && window.isSecureContext) {
+    try {
+      toast('Preparando fotos…');
+      const files = await Promise.all(fotos.slice(0, 30).map(async (f) => {
+        const blob = await fetch(arquivoUrl(f)).then((r) => r.blob());
+        return new File([blob], f.nome, { type: 'image/jpeg' });
+      }));
+      if (navigator.canShare({ files })) { await navigator.share({ files, title: D.evento.nome }); return; }
+    } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  location.href = `https://wa.me/?text=${encodeURIComponent(texto)}`;
+}
+
+async function comprar(ids) {
+  const contato = prompt('Seu e-mail ou WhatsApp para receber o link das fotos:') ?? null;
+  if (contato === null) return;
+  const r = await fetch(`${base}/pedido`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, contato }) });
+  const j = await r.json();
+  if (!r.ok) return toast(j.error || 'Erro');
+  location.href = j.pagar;
+}
+
+function abrir(i) {
+  const lb = document.createElement('div'); lb.className = 'lb';
+  lb.innerHTML = '<div class="top"><button data-a="x">Fechar</button></div><div class="img"><img alt=""></div><div class="bot"></div>';
+  document.body.append(lb);
+  const mostrar = () => {
+    const f = mostrando[i];
+    $('img', lb).src = `${base}/foto/${f.id}/previa`;
+    $('.bot', lb).innerHTML = `<button data-a="ant">←</button>${baixavel(f) ? `<a class="btn" href="${arquivoUrl(f, true)}">Baixar</a><button data-a="share">Compartilhar</button>` : ''}${D.venda && !compra && !f.completa ? `<button class="pri" data-a="comprar">Comprar ${reais(D.venda.precoFotoCentavos)}</button>` : ''}<button data-a="prox">→</button>`;
+  };
+  const acao = (a) => {
+    if (a === 'x') { lb.remove(); document.removeEventListener('keydown', tecla); }
+    if (a === 'ant') { i = (i - 1 + mostrando.length) % mostrando.length; mostrar(); }
+    if (a === 'prox') { i = (i + 1) % mostrando.length; mostrar(); }
+    if (a === 'share') compartilhar([mostrando[i]]);
+    if (a === 'comprar') comprar([mostrando[i].id]);
+  };
+  const tecla = (e) => ({ Escape: () => acao('x'), ArrowLeft: () => acao('ant'), ArrowRight: () => acao('prox') }[e.key]?.());
+  document.addEventListener('keydown', tecla);
+  lb.onclick = (e) => { const a = e.target.dataset.a; if (a) acao(a); else if (e.target === lb || e.target.classList.contains('img')) acao('x'); };
+  let x0 = null;
+  lb.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; }, { passive: true });
+  lb.addEventListener('touchend', (e) => { if (x0 === null) return; const dx = e.changedTouches[0].clientX - x0; if (Math.abs(dx) > 60) acao(dx > 0 ? 'ant' : 'prox'); x0 = null; });
+  mostrar();
+}
+
+carregar();
+</script>
+</body>
+</html>

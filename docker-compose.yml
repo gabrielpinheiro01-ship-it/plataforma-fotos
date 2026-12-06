@@ -1,0 +1,36 @@
+# Local:     docker compose up            → http://localhost:3000
+# Produção:  docker compose --profile producao up -d   (HTTPS automático com Let's Encrypt; ver DEPLOY.md)
+services:
+  app:
+    build: .
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATA_DIR: /data
+    ports:
+      # só nesta máquina; de fora, o acesso é pelo Caddy (HTTPS)
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./data:/data
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2.8
+    profiles: ["producao"]
+    depends_on: [app]
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMINIO: ${DOMINIO:-localhost}
+      EMAIL_LETSENCRYPT: ${EMAIL_LETSENCRYPT:-}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:

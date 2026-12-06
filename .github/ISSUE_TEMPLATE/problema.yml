@@ -1,0 +1,39 @@
+name: Relatar um problema ou sugerir melhoria
+description: Algo quebrou ou poderia ser melhor? Uma pessoa confere antes de mudar.
+labels: ["triagem"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Usou IA para escrever? Tudo bem, mas confira o que ela disse antes de mandar.** IA costuma inventar opções da câmera e da API.
+
+        Mudança só entra com evidência: passo a passo para reproduzir, log, print ou teste.
+  - type: textarea
+    id: oque
+    attributes:
+      label: O que aconteceu e o que você esperava
+    validations:
+      required: true
+  - type: textarea
+    id: reproduzir
+    attributes:
+      label: Como reproduzir
+      description: Passo a passo. Se possível, com a câmera simulada (npm run camera).
+    validations:
+      required: true
+  - type: dropdown
+    id: usou-ia
+    attributes:
+      label: Você usou IA (ChatGPT, Claude, Gemini…) para escrever isto?
+      options:
+        - "Não"
+        - "Sim"
+    validations:
+      required: true
+  - type: textarea
+    id: evidencia
+    attributes:
+      label: Evidência
+      description: Log, print ou teste. Nunca cole senhas, tokens (ilce_…) nem fotos de pessoas reais.
+    validations:
+      required: false

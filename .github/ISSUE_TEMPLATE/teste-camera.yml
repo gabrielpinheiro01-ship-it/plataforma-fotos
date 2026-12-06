@@ -1,0 +1,56 @@
+name: Teste de câmera
+description: Testou o envio automático numa câmera? Conte aqui. Uma pessoa confere antes de marcar o modelo como testado.
+title: "[Câmera] "
+labels: ["teste-camera"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Obrigado por testar! Só instale apps por cima do sistema da câmera. **Nunca grave firmware.**
+
+        O modelo só entra na tabela como "testado" com evidência: print, vídeo curto ou o trecho do log mostrando a foto chegando.
+  - type: input
+    id: modelo
+    attributes:
+      label: Modelo da câmera
+      description: Nome e código, ex.: Sony α6000 (ILCE-6000).
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Versão do firmware da câmera
+      description: Menu → Configuração → Versão.
+    validations:
+      required: true
+  - type: input
+    id: app
+    attributes:
+      label: Versão do app da câmera e da plataforma
+      description: Ex.: app 0.24.3, plataforma no commit abc1234.
+    validations:
+      required: true
+  - type: dropdown
+    id: resultado
+    attributes:
+      label: Resultado
+      options:
+        - "Funcionou: as fotos chegaram à plataforma"
+        - "Funcionou em parte"
+        - "Não funcionou"
+    validations:
+      required: true
+  - type: textarea
+    id: detalhes
+    attributes:
+      label: O que funcionou e o que não funcionou
+      description: Wi-Fi, live view, envio, horário das fotos, vídeo… Descreva o que você viu.
+    validations:
+      required: true
+  - type: textarea
+    id: evidencia
+    attributes:
+      label: Evidência
+      description: Arraste prints ou um vídeo curto, ou cole o log. Não mande fotos de pessoas reais nem tokens.
+    validations:
+      required: true

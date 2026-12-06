@@ -1,0 +1,130 @@
+// Vídeo (fase 2): LUT, marca d'água, moldura, cortes e versão 9:16 com FFmpeg.
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import sharp from 'sharp';
+import { buildComposite, cubeToText, isIdentityColor } from './imaging/lut.js';
+import { watermarkLayers, frameLayer } from './imaging/watermark.js';
+import { pickFrame } from './imaging/render.js';
+import { sha256File, safeName } from './services.js';
+import { permanent } from './jobs.js';
+
+export function resolveFfmpeg(configured) {
+  if (configured) return configured;
+  try { const r = createRequire(import.meta.url)('ffmpeg-static'); if (r && fs.existsSync(r)) return r; } catch { /* opcional */ }
+  return 'ffmpeg';
+}
+
+function runFfmpeg(bin, args) {
+  return new Promise((res, rej) => {
+    const p = spawn(bin, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    let err = '';
+    p.stderr.on('data', (d) => { err += d; if (err.length > 200000) err = err.slice(-100000); });
+    p.on('error', (e) => rej(permanent(`FFmpeg não encontrado (${bin}): ${e.message}`)));
+    p.on('close', (code) => (code === 0 ? res(err) : rej(new Error(`FFmpeg saiu com ${code}: ${err.slice(-600)}`))));
+  });
+}
+
+export async function probe(bin, file) {
+  const err = await new Promise((res) => {
+    const p = spawn(bin, ['-hide_banner', '-i', file], { stdio: ['ignore', 'ignore', 'pipe'] });
+    let e = ''; p.stderr.on('data', (d) => { e += d; }); p.on('close', () => res(e)); p.on('error', () => res(''));
+  });
+  const v = /Stream #.*Video:.*?(\d{2,5})x(\d{2,5})/.exec(err);
+  const d = /Duration: (\d+):(\d+):([\d.]+)/.exec(err);
+  const rot = /rotate\s*:\s*(-?\d+)|rotation of (-?[\d.]+)/.exec(err);
+  let width = v ? +v[1] : 0, height = v ? +v[2] : 0;
+  const r = rot ? Math.abs(Math.round(+(rot[1] ?? rot[2]))) : 0;
+  if (r === 90 || r === 270) [width, height] = [height, width];
+  return { width, height, duration: d ? +d[1] * 3600 + +d[2] * 60 + +d[3] : 0, hasAudio: /Stream #.*Audio:/.test(err) };
+}
+
+export function setupVideo({ cfg, dbq, jobs, S }) {
+  const ffmpeg = resolveFfmpeg(cfg.ffmpeg);
+  const V = { ffmpeg };
+
+  V.ingestVideo = async ({ eventId, tmpPath, name, takenAt, highlight }) => {
+    const ev = S.event(eventId);
+    if (!ev) { await fsp.rm(tmpPath, { force: true }); return { code: 404, body: { error: 'evento não encontrado' } }; }
+    const sha = await sha256File(tmpPath); const size = (await fsp.stat(tmpPath)).size;
+    const dup = dbq.get('SELECT id FROM videos WHERE event_id = ? AND (name = ? OR sha256 = ?)', ev.id, name, sha);
+    if (dup) { await fsp.rm(tmpPath, { force: true }); return { code: 200, body: { id: dup.id, status: 'duplicada' } }; }
+    const d = S.dir('videos', String(ev.id)); fs.mkdirSync(d, { recursive: true });
+    const dest = path.join(d, name);
+    const r = dbq.run('INSERT INTO videos(event_id, name, sha256, size, path, highlight, taken_at) VALUES (?,?,?,?,?,?,?)', ev.id, name, sha, size, dest, highlight ? 1 : 0, takenAt || null);
+    await fsp.rename(tmpPath, dest).catch(async () => { await fsp.copyFile(tmpPath, dest); await fsp.rm(tmpPath); });
+    await fsp.chmod(dest, 0o444);
+    // orientação pelo metadado de rotação do vídeo (sensor da câmera/iPhone)
+    const info = await probe(ffmpeg, dest).catch(() => null);
+    if (info?.width) dbq.run('UPDATE videos SET orientacao = ? WHERE id = ?', info.height > info.width ? 'vertical' : 'horizontal', Number(r.lastInsertRowid));
+    return { code: 201, body: { id: Number(r.lastInsertRowid), status: 'recebida' } };
+  };
+
+  /** params: { presetId|ajustes, inicio, fim (s), vertical (9:16), marca (bool), moldura (bool) } */
+  V.render = (videoId, params) => {
+    const r = dbq.run("INSERT INTO video_versions(video_id, params) VALUES (?, ?)", videoId, JSON.stringify(params));
+    const vvId = Number(r.lastInsertRowid);
+    jobs.add('video', { videoVersionId: vvId });
+    return vvId;
+  };
+
+  jobs.register('video', async ({ videoVersionId }) => {
+    const vv = dbq.get('SELECT * FROM video_versions WHERE id = ?', videoVersionId); if (!vv) return;
+    const video = dbq.get('SELECT * FROM videos WHERE id = ?', vv.video_id);
+    const ev = S.event(video.event_id);
+    const params = JSON.parse(vv.params);
+    dbq.run("UPDATE video_versions SET status = 'rodando' WHERE id = ?", vv.id);
+    const work = S.dir('videos', String(ev.id), `v${vv.id}`); await fsp.mkdir(work, { recursive: true });
+    try {
+      const info = await probe(ffmpeg, video.path);
+      if (!info.width) throw permanent('não consegui ler o vídeo');
+      let outW = info.width, outH = info.height;
+      const filters = [];
+      if (params.vertical) {
+        // recorte central 9:16 e escala 1080x1920
+        filters.push(`crop='min(iw,ih*9/16)':'min(ih,iw*16/9)'`, 'scale=1080:1920:flags=lanczos', 'setsar=1');
+        outW = 1080; outH = 1920;
+      } else {
+        outW -= outW % 2; outH -= outH % 2;
+        filters.push(`scale=${outW}:${outH}`);
+      }
+      let ajustes = params.ajustes || {};
+      if (params.presetId) { const p = dbq.get('SELECT params FROM presets WHERE id = ?', params.presetId); if (p) ajustes = JSON.parse(p.params); }
+      const cube = S.loadCube(ajustes.lutId);
+      if (!isIdentityColor({ ...ajustes, lut: cube })) {
+        const cubeFile = path.join(work, 'cor.cube');
+        await fsp.writeFile(cubeFile, cubeToText(buildComposite({ ...ajustes, lut: cube }, 33)));
+        filters.unshift(`lut3d=file='${cubeFile.replace(/'/g, "'\\''").replace(/:/g, '\\:')}'`);
+      }
+      // camadas (moldura + marca d'água) prontas num PNG do tamanho da saída
+      const layers = [];
+      if (params.moldura) { const f = await frameLayer(outW, outH, pickFrame(S.frameFor(ev), outW, outH)); if (f) layers.push(f); }
+      if (params.marca) layers.push(...await watermarkLayers(outW, outH, S.watermarkFor(ev), S.eventCtx(ev)));
+      const args = ['-hide_banner', '-y'];
+      if (params.inicio) args.push('-ss', String(Number(params.inicio)));
+      if (params.fim) args.push('-to', String(Number(params.fim)));
+      args.push('-i', video.path);
+      let fc = `[0:v]${filters.join(',')}[v0]`; let last = 'v0';
+      if (layers.length) {
+        const overlay = path.join(work, 'camadas.png');
+        await sharp({ create: { width: outW, height: outH, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } }).composite(layers).png().toFile(overlay);
+        args.push('-i', overlay);
+        fc += `;[v0][1:v]overlay=0:0[v1]`; last = 'v1';
+      }
+      const out = path.join(work, `${path.parse(video.name).name}${params.vertical ? '_9x16' : ''}.mp4`);
+      args.push('-filter_complex', fc, '-map', `[${last}]`);
+      if (info.hasAudio) args.push('-map', '0:a?', '-c:a', 'aac', '-b:a', '192k');
+      args.push('-c:v', 'libx264', '-crf', String(params.crf ?? 17), '-preset', 'medium', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out);
+      await runFfmpeg(ffmpeg, args);
+      dbq.run("UPDATE video_versions SET status = 'pronta', path = ?, error = NULL WHERE id = ?", out, vv.id);
+    } catch (e) {
+      dbq.run("UPDATE video_versions SET status = 'erro', error = ? WHERE id = ?", String(e.message).slice(0, 1000), vv.id);
+      throw e;
+    }
+  });
+
+  V.safeName = safeName;
+  return V;
+}

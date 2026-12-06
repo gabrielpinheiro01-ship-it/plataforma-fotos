@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="400" viewBox="0 0 1280 400">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0f1115"/><stop offset="1" stop-color="#1b2230"/>
+    </linearGradient>
+    <linearGradient id="lens" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f5b342"/><stop offset="1" stop-color="#e2721b"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="400" fill="url(#bg)"/>
+  <g opacity=".08" fill="#fff">
+    <rect x="1050" y="50" width="90" height="64" rx="5"/><rect x="1150" y="50" width="90" height="64" rx="5"/>
+    <rect x="1050" y="124" width="190" height="110" rx="5"/>
+    <rect x="1050" y="244" width="60" height="96" rx="5"/><rect x="1120" y="244" width="120" height="96" rx="5"/>
+  </g>
+  <!-- câmera -->
+  <g transform="translate(80,120)">
+    <rect x="0" y="30" width="190" height="130" rx="18" fill="#2a3242" stroke="#3b4559" stroke-width="3"/>
+    <rect x="22" y="12" width="60" height="26" rx="6" fill="#2a3242" stroke="#3b4559" stroke-width="3"/>
+    <circle cx="105" cy="95" r="48" fill="#11151c" stroke="#3b4559" stroke-width="4"/>
+    <circle cx="105" cy="95" r="30" fill="url(#lens)"/>
+    <circle cx="94" cy="84" r="8" fill="#fff" opacity=".55"/>
+    <circle cx="165" cy="52" r="7" fill="#e2721b"/>
+  </g>
+  <!-- fluxo -->
+  <g stroke="#f5b342" stroke-width="4" stroke-linecap="round" stroke-dasharray="2 14" fill="none">
+    <path d="M300 215 H360"/>
+  </g>
+  <text x="400" y="170" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="58" font-weight="700" fill="#ffffff">Plataforma de Fotos</text>
+  <text x="402" y="222" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="30" fill="#f5b342">de eventos</text>
+  <text x="402" y="280" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="24" fill="#c9d1de">Da câmera Sony ao cliente, com o original intacto.</text>
+  <text x="402" y="318" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="18" fill="#8a96a8">câmera  →  iPhone  →  plataforma  →  galeria · Node + SQLite · código aberto (MIT)</text>
+</svg>
