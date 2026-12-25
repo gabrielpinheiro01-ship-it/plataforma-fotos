@@ -1,8 +1,28 @@
 # Local:     docker compose up            → http://localhost:3000
 # Produção:  docker compose --profile producao up -d   (HTTPS automático com Let's Encrypt; ver DEPLOY.md)
 services:
+  # Roda uma vez antes do app e passa a pasta de dados para o usuário comum (instalações antigas gravavam como root).
+  permissoes:
+    build: .
+    user: root
+    network_mode: none
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_READ_SEARCH]
+    security_opt: ["no-new-privileges:true"]
+    command: ["find", "/data", "-xdev", "!", "-type", "l", "!", "-user", "1000", "-exec", "chown", "1000:1000", "{}", "+"]
+    volumes:
+      - ./data:/data
+    restart: "no"
+
   app:
     build: .
+    # Sem root e sem privilégios: se um arquivo malicioso explorar uma falha, o estrago fica contido.
+    user: "1000:1000"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      permissoes:
+        condition: service_completed_successfully
     env_file:
       - path: .env
         required: false

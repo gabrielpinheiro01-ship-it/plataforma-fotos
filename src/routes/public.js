@@ -8,6 +8,7 @@ import { slugify } from '../services.js';
 import { PUBLIC_DIR } from '../app.js';
 import { sendZip } from './admin.js';
 import { uploader, ah, idList, isAdmin } from './common.js';
+import { imagemLegivel } from '../verificacao.js';
 
 export function publicGallery(ctx) {
   const { cfg, dbq, S, adapters } = ctx;
@@ -94,6 +95,7 @@ export function publicGallery(ctx) {
   r.post('/:slug/busca/rosto', upSelfie.single('selfie'), ah(async (req, res) => {
     if (!req.file) return res.status(400).json({ error: 'envie a selfie' });
     try {
+      if (!await imagemLegivel(req.file.path, ['jpeg', 'png', 'webp'])) return res.status(415).json({ error: 'envie a selfie em JPEG, PNG ou WebP' });
       const buf = await fs.promises.readFile(req.file.path);
       const vis = new Set(dbq.all(`SELECT id FROM photos WHERE event_id = ? ${visibleSql(req.ev)}`, req.ev.id).map((x) => x.id));
       res.json({ resultados: (await S.searchFace(req.ev.id, buf)).filter((x) => vis.has(x.id)), provedor: adapters.faces.name });

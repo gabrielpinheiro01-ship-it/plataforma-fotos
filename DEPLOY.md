@@ -65,8 +65,10 @@ crontab -e
 ## 9. Atualizar
 ```bash
 rsync -av --exclude node_modules --exclude data ./ root@IP_DA_VPS:/opt/plataforma/
-ssh root@IP_DA_VPS "cd /opt/plataforma && docker compose --profile producao up -d --build"
+ssh root@IP_DA_VPS "cd /opt/plataforma && docker compose --profile producao build && docker compose stop app && docker compose --profile producao up -d"
 ```
+O app roda sem root, como usuário 1000. O serviço `permissoes` passa a pasta `data` para esse usuário antes de o app subir; por isso o app para antes da troca.
+
 O banco ganha as colunas novas sozinho, sem perder dados.
 
 ## 10. Provedores da fase 2 (quando escolher)

@@ -150,7 +150,7 @@ Mantido exatamente como pedido:
 - `401`: token.
 - `404`: evento.
 - `413`: arquivo grande demais.
-- `415`: não é JPEG.
+- `415`: não é um JPEG válido (o arquivo é aberto até o fim, não basta a extensão).
 
 **Autenticação**: `Authorization: Bearer <token do aparelho>`.
 

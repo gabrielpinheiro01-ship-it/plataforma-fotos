@@ -27,10 +27,16 @@ function runFfmpeg(bin, args) {
   });
 }
 
-export async function probe(bin, file) {
-  const err = await new Promise((res) => {
-    const p = spawn(bin, ['-hide_banner', '-i', file], { stdio: ['ignore', 'ignore', 'pipe'] });
-    let e = ''; p.stderr.on('data', (d) => { e += d; }); p.on('close', () => res(e)); p.on('error', () => res(''));
+// Obriga o FFmpeg a tratar a entrada como MP4/MOV. Sem isso ele adivinha o formato pelo conteúdo, e um .mp4 falso
+// (lista HLS ou concat) poderia fazê-lo abrir outros arquivos ou endereços.
+const SO_MP4 = ['-f', 'mov'];
+
+/** Dados do vídeo; width 0 quando não é um MP4/MOV legível. Rejeita se o FFmpeg não rodou ou passou do tempo (0 = sem limite). */
+export async function probe(bin, file, timeoutMs = 0) {
+  const err = await new Promise((res, rej) => {
+    const p = spawn(bin, ['-hide_banner', ...SO_MP4, '-i', file], { stdio: ['ignore', 'ignore', 'pipe'], timeout: timeoutMs, killSignal: 'SIGKILL' });
+    let e = ''; p.stderr.on('data', (d) => { if (e.length < 200000) e += d; });
+    p.on('close', (_code, sinal) => (sinal ? rej(new Error('o FFmpeg não respondeu')) : res(e))); p.on('error', rej);
   });
   const v = /Stream #.*Video:.*?(\d{2,5})x(\d{2,5})/.exec(err);
   const d = /Duration: (\d+):(\d+):([\d.]+)/.exec(err);
@@ -75,6 +81,14 @@ export function setupVideo({ cfg, dbq, jobs, S }) {
   V.ingestVideo = async ({ eventId, tmpPath, name, takenAt, highlight }) => {
     const ev = S.event(eventId);
     if (!ev) { await fsp.rm(tmpPath, { force: true }); return { code: 404, body: { error: 'evento não encontrado' } }; }
+    // Falha do FFmpeg não é defeito do vídeo: 503 faz o aparelho tentar de novo.
+    const info = await probe(ffmpeg, tmpPath, 60000).catch(() => null);
+    if (!info?.width) {
+      await fsp.rm(tmpPath, { force: true });
+      return info
+        ? { code: 415, body: { error: 'o arquivo não é um vídeo MP4/MOV válido' } }
+        : { code: 503, body: { error: 'não foi possível conferir o vídeo agora; tente de novo' } };
+    }
     const sha = await sha256File(tmpPath); const size = (await fsp.stat(tmpPath)).size;
     const dup = dbq.get('SELECT id FROM videos WHERE event_id = ? AND sha256 = ?', ev.id, sha);
     if (dup) { await fsp.rm(tmpPath, { force: true }); return { code: 200, body: { id: dup.id, status: 'duplicada' } }; }
@@ -86,8 +100,7 @@ export function setupVideo({ cfg, dbq, jobs, S }) {
     await fsp.rename(tmpPath, dest).catch(async () => { await fsp.copyFile(tmpPath, dest); await fsp.rm(tmpPath); });
     await fsp.chmod(dest, 0o444);
     // orientação pelo metadado de rotação do vídeo (sensor da câmera/iPhone)
-    const info = await probe(ffmpeg, dest).catch(() => null);
-    if (info?.width) dbq.run('UPDATE videos SET orientacao = ? WHERE id = ?', info.height > info.width ? 'vertical' : 'horizontal', Number(r.lastInsertRowid));
+    dbq.run('UPDATE videos SET orientacao = ? WHERE id = ?', info.height > info.width ? 'vertical' : 'horizontal', Number(r.lastInsertRowid));
     return { code: 201, body: { id: Number(r.lastInsertRowid), status: 'recebida' } };
   };
 
@@ -135,7 +148,7 @@ export function setupVideo({ cfg, dbq, jobs, S }) {
       const args = ['-hide_banner', '-y'];
       if (params.inicio) args.push('-ss', String(Number(params.inicio)));
       if (params.fim) args.push('-to', String(Number(params.fim)));
-      args.push('-i', video.path);
+      args.push(...SO_MP4, '-i', video.path);
       let fc = `[0:v]${filters.join(',')}[v0]`; let last = 'v0';
       if (layers.length) {
         const overlay = path.join(work, 'camadas.png');

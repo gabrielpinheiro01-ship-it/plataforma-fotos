@@ -11,6 +11,7 @@ import { readPhotoInfo, writeMetadata, basicExif } from './imaging/metadata.js';
 import { cosine } from './adapters/faces.js';
 import { permanent } from './jobs.js';
 import { notaNitidez } from './imaging/qualidade.js';
+import { imagemLegivel } from './verificacao.js';
 
 export const TIPOS = ['corrida', 'casamento', 'outro'];
 
@@ -113,8 +114,7 @@ export function createServices({ cfg, dbq, jobs, adapters }) {
   S.ingestPhoto = async ({ eventId, tmpPath, name, cameraFile, takenAt, highlight, source = 'api' }) => {
     const ev = S.event(eventId);
     if (!ev) { await fsp.rm(tmpPath, { force: true }); return { code: 404, body: { error: 'evento não encontrado' } }; }
-    const fd = await fsp.open(tmpPath, 'r'); const head = Buffer.alloc(3); await fd.read(head, 0, 3, 0); await fd.close();
-    if (!(head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff)) { await fsp.rm(tmpPath, { force: true }); return { code: 415, body: { error: 'o arquivo não é JPEG' } }; }
+    if (!await imagemLegivel(tmpPath)) { await fsp.rm(tmpPath, { force: true }); return { code: 415, body: { error: 'o arquivo não é um JPEG válido' } }; }
     const sha = await sha256File(tmpPath);
     const size = (await fsp.stat(tmpPath)).size;
 
