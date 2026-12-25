@@ -119,7 +119,8 @@ function desenhar() {
     const f = ev.target.files[0]; if (!f) return;
     toast('Procurando…');
     const fd = new FormData(); fd.append('selfie', f);
-    const r = await fetch(`${base}/busca/rosto`, { method: 'POST', body: fd }).then((x) => x.json());
+    const r = await fetch(`${base}/busca/rosto`, { method: 'POST', body: fd }).then((x) => x.json()).catch(() => ({ error: 'não foi possível buscar agora' }));
+    if (r.error) return toast(r.error);
     filtrar((r.resultados || []).map((x) => x.id), 'Selfie');
   });
   $('#limpar').onclick = () => { mostrando = D.fotos; $('#limpar').hidden = true; grade(); };

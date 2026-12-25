@@ -28,6 +28,7 @@ services:
         required: false
     environment:
       DATA_DIR: /data
+      EXPORT_DIR: /data/exportar
     ports:
       # só nesta máquina; de fora, o acesso é pelo Caddy (HTTPS)
       - "127.0.0.1:3000:3000"

@@ -30,21 +30,32 @@ function runFfmpeg(bin, args) {
 // Obriga o FFmpeg a tratar a entrada como MP4/MOV. Sem isso ele adivinha o formato pelo conteúdo, e um .mp4 falso
 // (lista HLS ou concat) poderia fazê-lo abrir outros arquivos ou endereços.
 const SO_MP4 = ['-f', 'mov'];
+// Acima de 8K. Barra vídeo que declara dimensões absurdas para esgotar a memória.
+const MAX_LADO = 8192;
 
 /** Dados do vídeo; width 0 quando não é um MP4/MOV legível. Rejeita se o FFmpeg não rodou ou passou do tempo (0 = sem limite). */
 export async function probe(bin, file, timeoutMs = 0) {
-  const err = await new Promise((res, rej) => {
+  const saida = await new Promise((res, rej) => {
     const p = spawn(bin, ['-hide_banner', ...SO_MP4, '-i', file], { stdio: ['ignore', 'ignore', 'pipe'], timeout: timeoutMs, killSignal: 'SIGKILL' });
     let e = ''; p.stderr.on('data', (d) => { if (e.length < 200000) e += d; });
     p.on('close', (_code, sinal) => (sinal ? rej(new Error('o FFmpeg não respondeu')) : res(e))); p.on('error', rej);
   });
-  const v = /Stream #.*Video:.*?(\d{2,5})x(\d{2,5})/.exec(err);
-  const d = /Duration: (\d+):(\d+):([\d.]+)/.exec(err);
-  const rot = /rotate\s*:\s*(-?\d+)|rotation of (-?[\d.]+)/.exec(err);
+  // Linha comprida é metadado, nunca faixa: fora, para as buscas abaixo não travarem com texto feito para isso.
+  const linhas = saida.split(/\r?\n/).filter((l) => l.length < 1000);
+  // 415 só com prova de que o FFmpeg leu o arquivo; qualquer outra falha é nossa, e o aparelho deve tentar de novo.
+  if (!linhas.some((l) => /^Input #0|Invalid data found|moov atom not found|End of file/.test(l))) throw new Error('o FFmpeg falhou ao abrir o vídeo');
+  // A faixa vem com exatamente dois espaços; título e outros metadados, texto livre de quem gravou, vêm com quatro ou mais.
+  // Capa de áudio (attached pic) não é vídeo.
+  const FAIXA = /^ {2}Stream #\d+:\d+(?:\[0x[0-9a-f]+\])?(?:\([^)]{0,20}\))?: /;
+  const i = linhas.findIndex((l) => FAIXA.test(l) && /: Video: /.test(l) && !l.includes('(attached pic)'));
+  const v = i < 0 ? null : /: Video: .*?\b(\d{2,})x(\d{2,})\b/.exec(linhas[i]);
+  const d = /^ {2}Duration: (\d+):(\d+):([\d.]+)/m.exec(linhas.join('\n'));
+  const rot = i < 0 ? null : /^ +Display ?Matrix: rotation of (-?[\d.]+)/mi.exec(linhas.slice(i + 1).join('\n'));
   let width = v ? +v[1] : 0, height = v ? +v[2] : 0;
-  const r = rot ? Math.abs(Math.round(+(rot[1] ?? rot[2]))) : 0;
+  if (Math.max(width, height) > MAX_LADO) width = height = 0;
+  const r = rot ? Math.abs(Math.round(+rot[1])) : 0;
   if (r === 90 || r === 270) [width, height] = [height, width];
-  return { width, height, duration: d ? +d[1] * 3600 + +d[2] * 60 + +d[3] : 0, hasAudio: /Stream #.*Audio:/.test(err) };
+  return { width, height, duration: d ? +d[1] * 3600 + +d[2] * 60 + +d[3] : 0, hasAudio: linhas.some((l) => FAIXA.test(l) && /: Audio: /.test(l)) };
 }
 
 /** Roda `ffmpeg -version`: {ok, caminho, versao} ou {ok:false, caminho, erro}. */

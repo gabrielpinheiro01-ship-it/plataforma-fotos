@@ -14,6 +14,9 @@ export function publicGallery(ctx) {
   const { cfg, dbq, S, adapters } = ctx;
   const r = express.Router();
   const upSelfie = uploader(cfg, 15);
+  // Rota aberta ao público: poucas selfies por vez e até 64 MP, para não esgotar a memória.
+  const MAX_SELFIES = 2, MAX_PIXELS_SELFIE = 64_000_000;
+  let selfies = 0;
 
   const bySlug = (slug) => dbq.get('SELECT * FROM events WHERE slug = ?', String(slug));
   const unlocked = (req, ev) => !ev.senha_hash || isAdmin(cfg, req) || readCookie(cfg.sessionSecret, parseCookies(req)[`g${ev.id}`], `g${ev.id}:${ev.senha_hash.slice(0, 12)}`);
@@ -94,12 +97,17 @@ export function publicGallery(ctx) {
   });
   r.post('/:slug/busca/rosto', upSelfie.single('selfie'), ah(async (req, res) => {
     if (!req.file) return res.status(400).json({ error: 'envie a selfie' });
+    if (selfies >= MAX_SELFIES) {
+      await fs.promises.rm(req.file.path, { force: true });
+      return res.status(503).set('Retry-After', '5').json({ error: 'muitas buscas agora; tente de novo em instantes' });
+    }
+    selfies++;
     try {
-      if (!await imagemLegivel(req.file.path, ['jpeg', 'png', 'webp'])) return res.status(415).json({ error: 'envie a selfie em JPEG, PNG ou WebP' });
+      if (!await imagemLegivel(req.file.path, ['jpeg', 'png', 'webp'], MAX_PIXELS_SELFIE)) return res.status(415).json({ error: 'envie a selfie em JPEG, PNG ou WebP, com até 64 megapixels' });
       const buf = await fs.promises.readFile(req.file.path);
       const vis = new Set(dbq.all(`SELECT id FROM photos WHERE event_id = ? ${visibleSql(req.ev)}`, req.ev.id).map((x) => x.id));
       res.json({ resultados: (await S.searchFace(req.ev.id, buf)).filter((x) => vis.has(x.id)), provedor: adapters.faces.name });
-    } finally { fs.promises.rm(req.file.path, { force: true }); }
+    } finally { selfies--; fs.promises.rm(req.file.path, { force: true }); }
   }));
 
   // Venda (fase 2)
